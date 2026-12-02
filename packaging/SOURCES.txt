@@ -1,0 +1,4 @@
+滋滋笔记大王 1.2.0: ZiziNotes-1.2.0-Source.zip is provided alongside the Windows installer.
+PyMuPDF 2.0 source distribution: https://pypi.org/project/PyMuPDF/2.0/#files
+MuPDF 1.28.5 source: https://github.com/ArtifexSoftware/mupdf/tree/1.28.5
+Upstream libraries retain their own notices. See runtime/licenses and LICENSE.

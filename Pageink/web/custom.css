@@ -1,0 +1,32 @@
+#home{position:relative;isolation:isolate}
+.shelfBackdrop{position:sticky;top:0;pointer-events:none;background-size:cover;background-position:center}
+#home{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(100%,auto);align-content:start}
+#home[hidden]{display:none}.shelfBackdrop,.shelfwrap{grid-area:1/1}
+.shelfBackdrop{align-self:start;height:var(--home-height,100%);margin:0}
+.shelfwrap{position:relative;align-self:start;margin:0 auto}
+.homeActions,.groupPalette,.ocrRow{display:flex;align-items:center;gap:8px}
+.homeActions{flex-wrap:wrap;justify-content:flex-end}
+.collectionBar{justify-content:flex-start;flex-wrap:wrap;gap:10px 12px}
+#formats{flex:none}#customGroups{border-inline-start:1px solid var(--sub);padding-inline-start:12px;flex:1;flex-wrap:wrap;min-width:45px;gap:3px 5px}
+.bookSearch{margin-left:auto}
+.groupChip{max-width:185px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:inline-block}
+.groupChip::before{content:"";display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;background:var(--group-color)}
+.collectionBar .groupChip.selected{background:color-mix(in srgb,var(--group-color) 22%,var(--surface));color:var(--ink)}
+.collectionBar .newGroup,.collectionBar .groupEdit{min-width:30px;min-height:30px;line-height:1;padding:4px 9px;font-size:20px}
+.collectionBar .newGroup{border:1px dashed var(--line)}.groupPalette{margin:7px 0 12px;flex-wrap:wrap}
+.colorDot{width:26px;height:26px;border-radius:50%;padding:0}.colorDot.current{outline:2px solid var(--ink);outline-offset:2px}.groupPalette input{width:39px;height:28px}
+.tileWrap{position:relative;min-width:0}.tileWrap .bookTile{width:100%}
+.bookGroupButton{position:absolute;right:6px;top:6px;border:1px solid var(--line);background:var(--surface);border-radius:50%;width:29px;height:29px;opacity:0;font-weight:bold}
+.tileWrap:hover .bookGroupButton,.tileWrap:focus-within .bookGroupButton{opacity:1}
+@media(hover:none){.bookGroupButton{opacity:1}}
+.membershipList,.ocrHits{max-height:36vh;overflow:auto}
+.wallPreview{height:115px;display:grid;align-items:center;background:var(--bg);border-radius:14px;overflow:hidden;position:relative;margin:4px 0 12px}
+.previewArt{position:absolute;inset:0;background-size:cover;background-position:center}.wallPreview strong{position:relative;margin:20px;font-size:21px}
+.opacityControl{display:flex;flex-direction:column;gap:8px;margin:16px 0}.opacityControl input{width:100%;accent-color:var(--accent)}
+.hasWallpaper .shelfheading>div:first-child,.hasWallpaper .collectionBar,.hasWallpaper .tileWrap,.hasWallpaper .folderStatus:not(:empty){background:color-mix(in srgb,var(--bg) 85%,transparent);border-radius:12px}
+.hasWallpaper .shelfheading>div:first-child,.hasWallpaper .collectionBar{padding:8px 12px}.hasWallpaper .bookTile strong,.hasWallpaper .bookTile small{margin-left:7px}
+.hasWallpaper .shelfwrap{padding-bottom:60px}.hasWallpaper .tileWrap{padding-bottom:5px}
+.ocrPanel{display:grid;gap:10px}.ocrRow{justify-content:space-between;flex-wrap:wrap}.ocrText{min-height:100px;resize:vertical}.ocrHits:empty{display:none}
+.prefNav{flex-wrap:wrap}
+@media(max-width:640px){.bookSearch{max-width:100%}.homeActions .folderBtn{font-size:12px}.collectionBar #customGroups{min-width:70px}.ocrRow .muted{font-size:12px}}
+.bookActions{display:flex;flex-wrap:wrap;gap:6px}.removeBook{margin-right:auto;color:var(--sub)}

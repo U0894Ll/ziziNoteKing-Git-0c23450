@@ -1,0 +1,266 @@
+'use strict';
+const $=s=>document.querySelector(s);
+const $$=s=>[...document.querySelectorAll(s)];
+const svgNS='http://www.w3.org/2000/svg';
+const state={book:null,page:0,meta:null,books:[],tab:'toc',mode:'read',zoom:1,history:[],version:0,theme:'iris',sai:'',showEdited:true,free:false};
+const brush={ink:{color:'#373042',size:2.2},highlight:{color:'#eed55f',size:14}};
+let draft=null,selection=null,noticeTimer=null,activeChapter=-1;
+const touches=new Map();
+function el(tag,cls,txt){const n=document.createElement(tag);if(cls)n.className=cls;if(txt!=null)n.textContent=txt;return n}
+function svg(tag,attrs){const n=document.createElementNS(svgNS,tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,v);return n}
+function say(msg){const t=$('#toast');t.textContent=msg;t.hidden=false;clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>t.hidden=true,3700)}
+async function request(url,options){const r=await fetch(url,options);const data=await r.json();if(!r.ok)throw Error(data.error||'操作失败');return data}
+function post(route,body){return request('/api/'+route,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})}
+function action(fn){return (...args)=>Promise.resolve().then(()=>fn(...args)).catch(e=>say(e.message))}
+function button(label,cls,callback){const b=el('button',cls,label);b.onclick=action(callback);return b}
+function dialog(title){const d=$('#dialog');$('#dialogTitle').textContent=title;const body=$('#dialogBody');body.replaceChildren();if(!d.open)d.showModal();return body}
+function closeDialog(){if($('#dialog').open)$('#dialog').close()}
+$('#close').onclick=closeDialog;
+$('#dialog').onclick=e=>{if(e.target===$('#dialog')){const r=e.target.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)closeDialog()}};
+function setTheme(theme){state.theme=theme||'iris';document.documentElement.dataset.theme=state.theme}
+function url(route,extra=''){return '/api/'+route+'?id='+state.book.id+'&p='+state.page+extra}
+function thisPage(){return state.book.marks.filter(m=>m.page===state.page)}
+function label(m){return m.text||shapeNames[m.kind]||textMarkNames[m.kind]||({marker:'自由荧光笔',ink:'手写笔迹',bookmark:'书签',highlight:'文字高亮'})[m.kind]}
+function showSide(on){$('#sidebar').hidden=!on;$('#showSide').hidden=on;resizePaper()}
+$('#showSide').onclick=()=>showSide(true);$('#hideSide').onclick=()=>showSide(false);
+function fitText(surface) {
+    if (!surface?.meta) return;
+    const width = surface.node.clientWidth, height = surface.node.clientHeight;
+    if (!width || !height || (surface.textFit?.width === width && surface.textFit.height === height)) return;
+    const chars = [...surface.text.children];
+    for (const char of chars) char.style.fontSize = Number(char.dataset.h) * height + 'px';
+    // Read all glyph widths together after the font sizes have been applied.
+    const widths = chars.map(char => char.offsetWidth);
+    chars.forEach((char, i) => {
+        if (widths[i]) char.style.transform = 'scaleX(' + Number(char.dataset.w) * width / widths[i] + ')';
+    });
+    surface.textFit = { width, height };
+}
+
+function buildText(surface) {
+    const fragment = document.createDocumentFragment();
+    for (const [lineIndex, line] of surface.meta.lines.entries()) {
+        for (const [column, glyph] of line.entries()) {
+            const [char, x, y, right, bottom] = glyph;
+            if (right <= x || bottom <= y) continue;
+            const span = el('span', '', char);
+            Object.assign(span.dataset, { line: lineIndex, col: column, w: right - x, h: bottom - y });
+            span.style.left = x * 100 + '%';
+            span.style.top = y * 100 + '%';
+            fragment.append(span);
+        }
+    }
+    surface.text.replaceChildren(fragment);
+    surface.textFit = null;
+}
+function getBrush(){return brush[(state.mode==='ink'||isShape(state.mode))?'ink':'highlight']}
+function setMode(mode){
+    state.mode=mode;clearSelection();draft=null;
+    if(!handActive())endHandDrag();
+    syncModeButtons();
+    $('.swatch').style.background=getBrush().color;
+    for(const surface of mountedPages.values())if(surface.meta)paintMode(surface);
+
+}
+$$('[data-mode]').forEach(b=>b.onclick=action(event=>{
+    if(event.detail) viewport.focus({preventScroll:true});
+    return chooseMode(b.dataset.mode);
+}));
+function updateStatus(){
+    const book=state.book;if(!book)return;
+    activeChapter=-1;book.toc.forEach((c,i)=>{if(c[2]<=state.page+1)activeChapter=i});
+    $('#chapterName').textContent=activeChapter>=0?book.toc[activeChapter][1]:book.title;
+    $('#pageNo').value=state.page+1;$('#total').textContent='/ '+book.pages;$('#progress').max=book.pages;$('#progress').value=state.page+1;
+    $('#prev').disabled=turnTarget(-1)<0;$('#next').disabled=turnTarget(1)>=book.pages;
+    $('#bookmark').classList.toggle('on',thisPage().some(m=>m.kind==='bookmark'));$('#undo').disabled=!state.history.length;
+    $$('.tabs button').forEach(b=>b.classList.toggle('active',state.tab===b.dataset.tab));renderList();
+}
+function listRow(text,num,onClick,selected=false,iconName=null){const b=button('','row'+(selected?' active':''),onClick);if(iconName)b.insertAdjacentHTML('afterbegin',icon(iconName));b.append(el('span','label',text),el('span','num',num));return b}
+let displayedToc = null, highlightedChapter = null;
+function renderContents(holder, toc) {
+    if (displayedToc !== toc) {
+        const rows = document.createDocumentFragment();
+        for (const [level, title, page] of toc) {
+            const row = listRow(title, page, () => jump(page - 1));
+            row.style.paddingLeft = (12 + Math.min(3, level - 1) * 12) + 'px';
+            rows.append(row);
+        }
+        if (!toc.length) rows.append(el('p', 'empty', '这本书没有内置目录。可以用书签标记常读的页面。'));
+        holder.replaceChildren(rows);
+        displayedToc = toc;
+        highlightedChapter = null;
+    }
+    const selected = holder.children[activeChapter] ?? null;
+    if (selected !== highlightedChapter) {
+        highlightedChapter?.classList.remove('active');
+        selected?.classList.add('active');
+        highlightedChapter = selected;
+    }
+}
+function renderList() {
+    if (!state.book) return;
+    const holder = $('#sideList');
+    holder.classList.toggle('thumbnails',state.tab==='thumbs');
+    if(state.tab==='thumbs'){displayedToc=null;highlightedChapter=null;return renderThumbnails(holder)}
+    if(thumbnailBook)resetThumbnails();
+    if (state.tab === 'toc') return renderContents(holder, state.book.toc);
+    displayedToc = null;
+    highlightedChapter = null;
+    holder.replaceChildren();
+    const bookmarks = state.tab === 'bookmark';
+    const marks = state.book.marks.filter(mark => bookmarks ? mark.kind === 'bookmark' : noteVisible(mark))
+        .sort((a, b) => a.page - b.page);
+    for (const mark of marks) {
+        const glyph = bookmarks ? 'bookmark' : mark.kind === 'ink' ? 'pen' : 'note';
+        const row = listRow(mark.note || label(mark), mark.page + 1, async () => {
+            await jump(mark.page);
+            if (!bookmarks) noteDialog(mark.id);
+        }, mark.page === state.page, glyph);
+        holder.append(row);
+    }
+    if (!marks.length) holder.append(el('p', 'empty', bookmarks
+        ? '点击书页右上角的书签，收藏当前页。' : '当前筛选下没有笔记。可在设置中调整显示类型。'));
+}
+$$('[data-tab]').forEach(b=>b.onclick=()=>{state.tab=b.dataset.tab;updateStatus()});
+async function openBook(id){
+    await pendingMarkWrites;await positionQueue;const token=++state.version;const book=await request('/api/book?id='+id);if(token!==state.version)return;
+    clearPages();state.book=book;state.history=[];state.meta=null;state.showEdited=true;enterReader(book);
+    $('#bookTitle').textContent=book.title;$('#bookMeta').textContent=book.ext.slice(1).toUpperCase()+'　·　'+book.pages+' 页';
+    document.title=book.title+' · 滋滋笔记大王';await jump(book.page,true);
+}
+function absolute(p,meta=state.meta){return [p[0]*meta.width,p[1]*meta.height]}
+function strokeShape(m,meta=state.meta){
+    if(isShape(m.kind))return geometryShape(m,meta);
+    const pts=m.points.map(p=>absolute(p,meta));const width=m.size*meta.width/600;
+    if(m.kind==='marker'){
+        if(pts.length===1)pts.push([pts[0][0]+.01,pts[0][1]]);
+        return svg('polyline',{points:pts.map(p=>p.join(',')).join(' '),fill:'none',stroke:m.color,'stroke-width':width,'stroke-linecap':'round','stroke-linejoin':'round',opacity:.46});
+    }
+    const left=[],right=[];
+    for(let i=0;i<pts.length;i++){
+        const a=pts[Math.max(0,i-1)],b=pts[Math.min(pts.length-1,i+1)],p=pts[i];
+        const dx=b[0]-a[0],dy=b[1]-a[1],len=Math.hypot(dx,dy)||1;
+        const radius=width*(.3+.7*(m.points[i][2]??.5))*.5;
+        if(pts.length===1)return svg('circle',{cx:p[0],cy:p[1],r:radius,fill:m.color});
+        left.push([p[0]-dy/len*radius,p[1]+dx/len*radius]);right.push([p[0]+dy/len*radius,p[1]-dx/len*radius]);
+    }
+    return svg('polygon',{points:left.concat(right.reverse()).map(p=>p.join(',')).join(' '),fill:m.color});
+}
+function renderMarks(surface=mountedPages.get(state.page)){
+    if(!surface?.meta)return;const layer=surface.ink,hit=surface.hit;layer.replaceChildren();hit.replaceChildren();
+    const highlights=svg('g',{opacity:.47});
+    layer.append(highlights);
+    for(const m of state.book.marks.filter(m=>m.page===surface.page)){
+        if(m.kind==='bookmark')continue;
+        if(isTextMark(m.kind)){
+            if(m.kind!=='highlight') layer.append(textLineShape(m,surface.meta));
+            else highlights.append(highlightShape(m.rects,surface.meta.width,surface.meta.height,m.color));
+            for(const [x,y,x2,y2] of m.rects){
+                const target=button('','hit',()=>noteDialog(m.id));target.title=m.note||'点击添加笔记';target.setAttribute('aria-label',target.title);
+                Object.assign(target.style,{left:x*100+'%',top:y*100+'%',width:(x2-x)*100+'%',height:(y2-y)*100+'%'});hit.append(target);
+            }
+        }else{
+            const shape=strokeShape(m,surface.meta);if(isShape(m.kind))shape.dataset.markId=m.id;
+            if((m.kind==='marker'||isShape(m.kind))&&!surface.node.classList.contains('drawing')){shape.style.pointerEvents='stroke';shape.style.cursor='pointer';shape.onclick=()=>noteDialog(m.id)}
+            layer.append(shape);
+        }
+    }
+    if(draft?.mark&&surface.page===state.page){draft.node=strokeShape(draft.mark);layer.append(draft.node)}
+}
+function pos(e){const r=$('#paper').getBoundingClientRect();return [Math.max(0,Math.min(1,(e.clientX-r.left)/r.width)),Math.max(0,Math.min(1,(e.clientY-r.top)/r.height)),e.pointerType==='pen'?e.pressure||.15:.75]}
+function atPoint(p,surface=activeSurface){
+    const meta=surface.meta;
+    const [x,y]=absolute(p,meta);
+    return state.book.marks.slice().reverse().find(m=>{
+        if(m.page!==surface.page)return false;
+        if(isTextMark(m.kind))return m.rects.some(r=>p[0]>=r[0]&&p[0]<=r[2]&&p[1]>=r[1]&&p[1]<=r[3]);
+        if(isShape(m.kind)){
+            const shape=surface.ink.querySelector('[data-mark-id="'+CSS.escape(m.id)+'"]');
+            return shape?.isPointInStroke(new DOMPoint(x,y));
+        }
+        if(!m.points)return false;
+        let a=absolute(m.points[0],meta);const threshold=Math.max(5,m.size*meta.width/1200+2);
+        for(const v of m.points){const b=absolute(v,meta),dx=b[0]-a[0],dy=b[1]-a[1];const t=Math.max(0,Math.min(1,((x-a[0])*dx+(y-a[1])*dy)/(dx*dx+dy*dy||1)));if(Math.hypot(x-a[0]-t*dx,y-a[1]-t*dy)<=threshold)return true;a=b}return false;
+    })
+}
+function bindInput(surface){
+const ink=surface.ink;
+surface.text.addEventListener('pointerup',onTextPointerUp);
+
+ink.onpointerdown=e=>{
+    if(surface!==activeSurface||!surface.node.classList.contains('drawing')||!surface.meta||e.button!==0)return;
+    if(e.pointerType==='touch' && (pinch||draft?.type==='pen'||performance.now()-lastPenContact<350))return;
+    if(e.pointerType==='pen'){touches.clear();lastPenContact=performance.now()}
+    ink.setPointerCapture(e.pointerId);
+    if(e.pointerType==='touch'&&(!state.fingerInk||draft?.type==='pen')){touches.set(e.pointerId,[e.clientX,e.clientY]);return}
+    if(draft)return;const p=pos(e);const b=getBrush();const prior=atPoint(p);
+    draft={pointer:e.pointerId,type:e.pointerType,start:[e.clientX,e.clientY],prior,mark:state.mode==='erase'?null:{kind:isShape(state.mode)?state.mode:state.mode==='ink'?'ink':'marker',color:b.color,size:b.size,points:[p]}};renderMarks();
+};
+ink.onpointermove=e=>{
+    if(e.pointerType==='pen'&&e.buttons)lastPenContact=performance.now();
+    if(touches.has(e.pointerId)){
+        const prev=touches.get(e.pointerId),v=$('#viewport');
+        if(touches.size===1){v.scrollLeft+=prev[0]-e.clientX;v.scrollTop+=prev[1]-e.clientY}
+        touches.set(e.pointerId,[e.clientX,e.clientY]);return;
+    }
+    if(!draft||e.pointerId!==draft.pointer||!draft.mark)return;
+    if(isShape(draft.mark.kind))draft.mark.points.length=1;
+    const batch=isShape(draft.mark.kind)?null:e.getCoalescedEvents?.();for(const pt of batch?.length?batch:[e])draft.mark.points.push(pos(pt));
+    const node=strokeShape(draft.mark);draft.node?.replaceWith(node);draft.node=node;
+};
+ink.onpointerup=action(async e=>{
+    touches.delete(e.pointerId);if(!draft||draft.pointer!==e.pointerId)return;const d=draft;draft=null;
+    const short=Math.hypot(e.clientX-d.start[0],e.clientY-d.start[1])<5;
+    if(state.mode==='erase'){const m=d.prior||atPoint(pos(e));if(m)await saveMark(m, { remove: true });return}
+    if(short&&d.prior&&d.prior.kind!=='ink'){renderMarks();noteDialog(d.prior.id);return}
+    if(isShape(d.mark.kind)){
+        if(short){renderMarks();return}
+        const end=pos(e), start=d.mark.points[0];
+        if(d.mark.kind!=='arrow' && (end[0]===start[0] || end[1]===start[1])){renderMarks();return}
+        d.mark.points=[start,end];
+    }else if(!short)d.mark.points.push(pos(e));await addMark(d.mark);
+});
+ink.onpointercancel=e=>{touches.delete(e.pointerId);if(draft?.pointer===e.pointerId){draft=null;renderMarks()}};
+}
+let lastPenContact=-Infinity;
+$('#zoomIn').onclick=()=>changeZoom(state.zoom+.15);$('#zoomOut').onclick=()=>changeZoom(state.zoom-.15);$('#zoom').onclick=()=>changeZoom(1);
+$('#prev').onclick=action(()=>jump(turnTarget(-1)));$('#next').onclick=action(()=>jump(turnTarget(1)));$('#pageNo').onchange=action(e=>jump(Number(e.target.value)-1));$('#progress').onchange=action(e=>jump(Number(e.target.value)-1));
+$('#pageNo').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();viewport.focus({preventScroll:true})}});
+document.onkeydown=e=>{if(!$('#home').hidden||$('#dialog').open||['INPUT','TEXTAREA'].includes(e.target.tagName))return;if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();action(undo)()}else if((preferences.arrowTurns&&['ArrowRight','ArrowLeft'].includes(e.key)||['PageUp','PageDown'].includes(e.key))&&!e.ctrlKey&&!e.altKey&&!e.metaKey){e.preventDefault();const next=turnTarget(['PageDown','ArrowRight'].includes(e.key)?1:-1);if(next>=0&&next<state.book.pages)action(()=>jump(next))()}};
+function loadPrefs(saved){
+    try{const p=JSON.parse(saved||'{}');for(const k of ['ink','highlight'])if(p[k])Object.assign(brush[k],p[k]);state.free=!!p.free;state.fingerInk=!!p.fingerInk}catch{}
+}
+let prefTimer;
+function saveBrush(){setMode(state.mode);clearTimeout(prefTimer);prefTimer=setTimeout(action(()=>post('settings',{brushes:{...brush,free:state.free,fingerInk:state.fingerInk}})),180)}
+function brushPanel(){
+    const b=dialog('笔刷设置');const k=(state.mode==='ink'||isShape(state.mode))?'ink':'highlight';const current=brush[k];
+    const modes=el('div','options');for(const [mode,title] of (preferences.penEnabled?[['ink','手写笔'],['highlight','荧光笔']]:[['highlight','荧光笔']]))modes.append(button(title,'pill'+(k===mode?' chosen':''),()=>{chooseMode(mode);brushPanel()}));b.append(modes);
+    const presets=el('div','options');const presetsForTool=k==='ink'?[['细线笔','#373042',1.5],['书写笔','#373042',3],['红色批改笔','#af435f',3.5]]:[['重点黄','#eed55f',14],['定义绿','#b6cf85',12],['疑问紫','#b9a1e0',12]];
+    for(const [name,color,size] of presetsForTool)presets.append(button(name,'pill',()=>{Object.assign(current,{color,size});saveBrush();brushPanel()}));
+    b.append(el('label','','常用预设'),presets);
+    const colors=el('div','options');for(const col of (k==='ink'?['#373042','#554695','#af435f','#326a81','#41765e']:['#eed55f','#b6cf85','#b9a1e0','#ef9ea5','#83cbe0'])){const n=button('','color'+(current.color===col?' chosen':''),()=>{current.color=col;saveBrush();brushPanel()});n.style.background=col;n.setAttribute('aria-label',col);colors.append(n)}
+    b.append(el('label','','颜色'),colors);const l=el('label','','粗细 · '+current.size);const range=el('input','field');range.type='range';range.min=k==='ink'?1:4;range.max=k==='ink'?12:32;range.step=.5;range.value=current.size;range.oninput=()=>{current.size=+range.value;l.textContent='粗细 · '+current.size;saveBrush()};b.append(l,range);
+    const opt=(title,checked,cb)=>{const wrap=el('label','options');const c=el('input');c.type='checkbox';c.checked=checked;c.onchange=()=>cb(c.checked);wrap.append(c,document.createTextNode(title));b.append(wrap)};
+    if(k==='highlight')opt('自由划线（有文字时也使用画笔）',state.free,on=>{state.free=on;setMode('highlight');saveBrush()});
+    opt('用手指书写（关闭时手指拖动页面）',!!state.fingerInk,on=>{state.fingerInk=on;saveBrush()});
+}
+$('#shapeTool').onclick=chooseShape;
+$('#penSettings').onclick=brushPanel;
+async function launchSai(){if(!state.linux&&!state.sai)return settings(true);await post('sai',{book:state.book.id,page:state.page});say('已打开本页，可在 Handwriting 层书写')}
+async function refreshSai(){
+    if(!$('#home').hidden||!preferences.autoSai||!state.meta||document.hidden||draft)return;
+    const surface=activeSurface,version=state.version;
+    const edited=await request(url('sai-state'));
+    if(version===state.version&&activeSurface===surface&&surface.meta&&edited!==surface.meta.sai)await jump(surface.page,true);
+}
+window.addEventListener('focus',action(refreshSai));
+$('#open').onclick=()=>$('#file').click();
+$('#file').onchange=action(async e=>{
+    const f=e.target.files[0];e.target.value='';if(!f)return;closeDialog();say('正在打开 '+f.name+'…');
+    const res=await request('/api/import',{method:'POST',headers:{'X-Filename':encodeURIComponent(f.name),'Content-Type':'application/octet-stream'},body:f});
+    state.tab='toc';await openBook(res.id);say('已加入书架');
+});
+$('#export').onclick=()=>{const b=state.book;const notes=[...b.marks].filter(m=>m.kind!=='bookmark').sort((a,b)=>a.page-b.page);
+    const text=['# '+b.title,...notes.map(m=>'## 第 '+(m.page+1)+' 页\n\n'+(m.text||label(m)).split('\n').map(s=>'> '+s).join('\n')+'\n\n'+(m.note||''))].join('\n\n');
+    const u=URL.createObjectURL(new Blob(['\uFEFF'+text],{type:'text/markdown;charset=utf-8'}));const a=el('a');a.href=u;a.download=b.title.replace(/[<>:"/\\|?*]/g,'_')+'-笔记.md';a.click();setTimeout(()=>URL.revokeObjectURL(u),1500);
+};

@@ -1,0 +1,139 @@
+'use strict';
+let lastMode='read',shelf=null,format='all',pollTimer,homeEpoch=0,lastShelfKey='';
+function noteVisible(mark){
+    if(mark.kind==='bookmark')return false;
+    if(mark.note?.trim())return preferences.keyboardNotes;
+    if(isShape(mark.kind))return true;
+    if(isTextMark(mark.kind))return preferences.highlightNotes;
+    return preferences[{ink:'inkNotes',marker:'markerNotes',highlight:'highlightNotes'}[mark.kind]];
+}
+function syncTools(){
+    $('#tools [data-mode=ink]').hidden=!preferences.penEnabled;
+    if(!preferences.penEnabled&&state.mode==='ink')setMode('read');
+}
+async function chooseMode(mode){
+    const tool=mode==='ink'&&!preferences.penEnabled?'read':mode;
+    setMode(tool);lastMode=tool;
+    await post('settings',{lastMode:tool});
+}
+function enterReader(book){
+    document.body.dataset.view='reader';$('#library').removeAttribute('aria-current');
+    ++homeEpoch;clearTimeout(pollTimer);$('#home').hidden=true;$('#layout').hidden=false;$('#library').hidden=false;
+    const pdf=book.ext==='.pdf';
+    $('[data-tab=thumbs]').hidden=!pdf;
+    $('#shapeTool').hidden=!pdf;
+    if(!pdf && state.tab==='thumbs')state.tab='toc';
+    $('#pdfExport').hidden=!pdf;
+    $('#ocrOpen').hidden=book.ext!=='.pdf';
+    $('#readerCover').src=coverURL(book.id);
+    const entry=preferences.rememberMode?lastMode:preferences.startMode;
+    setMode((entry==='ink'&&!preferences.penEnabled)||(!pdf&&isShape(entry))?'read':entry);
+    syncTools();
+}
+function coverURL(id){return '/api/cover?id='+encodeURIComponent(id)+'&v='+encodeURIComponent(shelf?.covers?.[id]||'original')}
+function drawShelf(){
+    if(!shelf)return;
+    const books=shelf.books;
+    applyWallpaper(shelf.wallpaper);
+    const groups=shelf.groups||[];
+    if(format.startsWith('group:')&&!groups.some(g=>'group:'+g.id===format))format='all';
+    $('#shelfCount').textContent='共 '+books.length+' 本书';
+    $('#folderStatus').textContent=shelf.folder?(shelf.scanning?'正在扫描书架文件夹…':shelf.status||'等待扫描')+(shelf.errors.length?' · '+shelf.errors.length+' 个文件未更新':''):'';
+    $('#rescan').hidden=!shelf.folder;$('#rescan').disabled=shelf.scanning;
+    const search=$('#bookSearch').value.trim().toLocaleLowerCase();
+    const signature=JSON.stringify([books,groups,shelf.covers,format,search]);
+    if(signature===lastShelfKey)return;lastShelfKey=signature;
+    const featured=books[0];$('#featured').hidden=!featured;
+    if(featured){
+        $('#featureTitle').textContent=featured.title;showFeatureCover(featured);
+        $('#featureLabel').textContent=featured.page?'继续阅读':'最近加入';
+        $('#featureMeta').textContent=featured.ext.slice(1).toUpperCase()+'　·　'+(featured.page?'上次读到第 '+(featured.page+1)+' 页':'共 '+featured.pages+' 页');
+        const resume=$('#resume');resume.textContent=featured.page?'继续阅读':'开始阅读';resume.insertAdjacentHTML('beforeend',icon('right'));resume.onclick=action(()=>openBook(featured.id));
+    }
+    drawGroups(groups);
+    const selected=groups.find(g=>'group:'+g.id===format);
+    const members=selected?new Set(selected.books):null;
+    const grid=$('#shelfGrid');grid.replaceChildren();
+    for(const book of books){
+        if((members?!members.has(book.id):format!=='all'&&book.ext!==format)||!book.title.toLocaleLowerCase().includes(search))continue;
+        const card=button('','bookTile',()=>openBook(book.id));
+        const jacket=el('div','bookJacket');const image=el('img');
+        image.loading='lazy';image.alt=book.title+'封面';image.onerror=()=>jacket.replaceChildren(el('span','coverAlt',book.title));image.src=coverURL(book.id);
+        jacket.append(image);card.append(jacket,el('strong','',book.title),el('small','',book.ext.slice(1).toUpperCase()+'  ·  '+book.pages+' 页'));grid.append(groupableBook(card,book));
+    }
+    $('#shelfEmpty').hidden=!!grid.childElementCount;
+}
+async function refreshHome(epoch=homeEpoch){
+    clearTimeout(pollTimer);
+    if($('#home').hidden)return;
+    try{
+        const data=await request('/api/shelf');
+        if(epoch!==homeEpoch||$('#home').hidden)return;
+        shelf=data;drawShelf();
+    }finally{
+        if(epoch===homeEpoch&&!$('#home').hidden)pollTimer=setTimeout(action(()=>refreshHome(epoch)),shelf?.scanning?850:15000);
+    }
+}
+async function library(){
+    resetThumbnails();clearPages();clearSelection();closeDialog();++state.version;draft=null;state.meta=null;await pendingMarkWrites;
+    $('#layout').hidden=true;$('#home').hidden=false;$('#library').hidden=false;
+    document.body.dataset.view='shelf';$('#library').setAttribute('aria-current','page');
+    document.title='我的书架 · 滋滋笔记大王';const epoch=++homeEpoch;await refreshHome(epoch);
+}
+$('#library').onclick=action(library);
+$('#bookSearch').oninput=drawShelf;
+$$('[data-format]').forEach(b=>b.onclick=()=>{format=b.dataset.format;$$('[data-format]').forEach(x=>x.classList.toggle('selected',x===b));drawShelf()});
+$('#rescan').onclick=action(async()=>{shelf=await post('rescan',{});drawShelf();await refreshHome()});
+function folderDialog(finish){
+    const b=dialog('书架文件夹');b.append(el('p','muted','选择存放书籍的目录。打开书架时会自动更新 PDF、EPUB 和 MOBI；手动打开过的书也会保留。'));
+    const row=el('div','folderPathRow');const path=el('input','field');path.setAttribute('aria-label','文件夹路径');path.placeholder='输入文件夹完整路径';path.value=shelf?.folder||'';
+    const browse=button('浏览…','pill',async()=>{browse.disabled=true;try{const result=await post('choose-folder',{});if(result)path.value=result}finally{browse.disabled=false}});row.append(path,browse);b.append(row);
+    let recursive=shelf?.recursive??true;b.append(toggleRow('包含子文件夹',recursive,on=>recursive=on));
+    if(shelf?.errors.length)b.append(el('div','scanErrors',shelf.errors.join('\n')));
+    const actions=el('div','actions dialogActions');
+    actions.append(button('取消','quiet',finish),button('保存文件夹','primary',async()=>{
+        shelf=await post('shelf-config',{folder:path.value,recursive});finish();drawShelf();await refreshHome();say(path.value.trim()?'已设置书架文件夹':'已取消文件夹关联');
+    }));b.append(actions);
+}
+$('#sai').onclick=action(async()=>{
+    if(!state.meta)return;
+    const b=dialog((state.linux?'外部绘图':'SAI 2')+' · 第 '+(state.page+1)+' 页');const actions=el('div','options');
+    actions.append(button(state.linux?'用系统 PSD 编辑器打开':'在 SAI 2 中编辑','primary',async()=>{closeDialog();await launchSai()}));
+    const file=el('input');file.type='file';file.accept='image/png,image/jpeg';file.hidden=true;
+    const key=state.book.id,n=state.page;
+    file.onchange=action(async()=>{
+        const f=file.files[0];if(!f)return;
+        await request('/api/return-image?id='+key+'&p='+n,{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:f});
+        closeDialog();if(state.book?.id===key&&state.page===n){state.showEdited=true;await jump(n,true)}say('图片已放回本页，可导出批注 PDF');
+    });
+    actions.append(button('将图片放回本页…','pill',()=>file.click()));b.append(actions,file);
+    b.append(el('p','muted','在绘图程序中原位保存 PSD 后，切回即可查看。另存的整页 PNG、JPG 或同尺寸透明笔迹图，可用上方按钮放回本页。'));
+    if(state.meta.sai){
+        b.append(button(state.showEdited?'查看原始书页':'显示回传笔迹','quiet',async()=>{state.showEdited=!state.showEdited;closeDialog();await jump(n,true)}),
+                 button('刷新回传结果','quiet',async()=>{state.showEdited=true;closeDialog();await jump(n,true)}));
+    }
+});
+async function downloadPDF(){
+    if(!state.book||state.book.ext!=='.pdf')return;
+    const book=state.book;const control=$('#pdfExport');if(control.disabled)return;
+    const original=control.innerHTML;control.disabled=true;control.textContent='正在生成…';
+    try{
+        await pendingMarkWrites;
+        const response=await fetch('/api/export-pdf?id='+book.id);
+        if(!response.ok){const data=await response.json();throw Error(data.error||'导出失败')}
+        const u=URL.createObjectURL(await response.blob());const a=el('a');a.href=u;
+        a.download=book.title.replace(/[<>:"/\\|?*]/g,'_')+'-带批注.pdf';a.click();setTimeout(()=>URL.revokeObjectURL(u),60000);say('带批注的 PDF 已生成');
+    }finally{control.innerHTML=original;control.disabled=false}
+}
+$('#pdfExport').onclick=action(downloadPDF);
+window.addEventListener('focus',action(async()=>{if(!$('#home').hidden)await refreshHome()}));
+async function start(){
+    if(innerWidth<=720)showSide(false);
+    const r=await request('/api/books');state.linux=!!r.linux;
+    if(state.linux){$('#sai span').textContent='绘图';$('#sai').title='使用系统绘图程序编辑本页'}
+    state.sai=r.sai;loadPrefs(r.brushes);setTheme(r.theme);
+    Object.assign(preferences,JSON.parse(r.preferences||'{}'));applyAppearance();applyToolDock();lastMode=r.lastMode||'read';
+    await library();startClock();await request('/api/ping');setInterval(()=>request('/api/ping').catch(()=>{}),20000);
+}
+action(start)();
+

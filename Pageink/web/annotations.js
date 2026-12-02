@@ -1,0 +1,122 @@
+'use strict';
+
+let pendingMarkWrites = Promise.resolve();
+const queuedEdits = [];
+
+function applyMarkEdit(marks, edit) {
+    const index = marks.findIndex(mark => mark.id === edit.mark.id);
+    const previous = index < 0 ? null : marks[index];
+    if (edit.remove) {
+        if (index >= 0) marks.splice(index, 1);
+    } else if (index >= 0) {
+        marks[index] = edit.mark;
+    } else {
+        marks.push(edit.mark);
+    }
+    return previous;
+}
+
+function rememberEdit(previous, edit) {
+    if (edit.recordUndo) state.history.push({ previous, next: edit.remove ? null : edit.mark });
+}
+
+async function recoverMarks(edit) {
+    const book = edit.book;
+    if (book !== state.book) return;
+    let confirmed;
+    try {
+        confirmed = (await request('/api/book?id=' + book.id)).marks;
+    } catch {
+        // If the server is unreachable, roll back the affected mark locally.
+        applyMarkEdit(book.marks, { mark: edit.previous || edit.mark, remove: !edit.previous });
+    }
+    if (book !== state.book) return;
+    if (confirmed) book.marks = confirmed;
+    state.history = [];
+    // Later strokes are already visible, but their requests are still queued behind this one.
+    for (const later of queuedEdits.slice(1)) {
+        if (later.book !== book) continue;
+        if (confirmed || later.mark.id === edit.mark.id) {
+            later.previous = applyMarkEdit(book.marks, later);
+        }
+        rememberEdit(later.previous, later);
+    }
+    updateStatus();
+    for (const surface of mountedPages.values()) renderMarks(surface);
+}
+
+function saveMark(mark, { remove = false, recordUndo = true } = {}) {
+    const book = state.book;
+    const edit = { book, mark, remove, recordUndo };
+    edit.previous = applyMarkEdit(book.marks, edit);
+    if (remove && !edit.previous) return Promise.resolve();
+    rememberEdit(edit.previous, edit);
+    updateStatus();
+    renderMarks(mountedPages.get(mark.page));
+    queuedEdits.push(edit);
+
+    const write = pendingMarkWrites.then(async () => {
+        try {
+            await post(remove ? 'delete' : 'mark', { book: book.id, page: mark.page, id: mark.id, mark });
+        } catch (error) {
+            await recoverMarks(edit);
+            throw error;
+        } finally {
+            queuedEdits.shift();
+        }
+    });
+    // Callers see their own error. The next edit or a page change can still proceed.
+    pendingMarkWrites = write.catch(() => {});
+    return write;
+}
+
+function addMark(properties) {
+    return saveMark({ id: crypto.randomUUID(), page: state.page, note: '', ...properties });
+}
+
+async function undo() {
+    await pendingMarkWrites;
+    const edit = state.history.pop();
+    if (!edit) return;
+    await saveMark(edit.previous || edit.next, { remove: !edit.previous, recordUndo: false });
+    say('已撤销');
+}
+
+$('#undo').onclick = action(undo);
+async function toggleBookmark(page = state.page) {
+    const book = state.book;
+    const bookmark = book.marks.find(mark => mark.page === page && mark.kind === 'bookmark');
+    if (bookmark) return saveMark(bookmark, { remove: true });
+    const chapter = book.toc.filter(entry => entry[2] <= page + 1).at(-1);
+    return addMark({ kind: 'bookmark', page, text: chapter?.[1] || book.title });
+}
+$('#bookmark').onclick = action(() => toggleBookmark());
+
+function noteDialog(id) {
+    const mark = state.book.marks.find(item => item.id === id);
+    if (!mark) return;
+    clearSelection();
+    const body = dialog('第 ' + (mark.page + 1) + ' 页 · 批注');
+    const input = el('textarea', 'field');
+    input.placeholder = '写下你的想法…';
+    input.setAttribute('aria-label', '文字笔记');
+    input.value = mark.note || '';
+    const save = async () => {
+        await saveMark({ ...mark, note: input.value });
+        closeDialog();
+        say('笔记已保存');
+    };
+    const actions = el('div', 'actions');
+    actions.append(button('删除批注', 'quiet', async () => {
+        await saveMark(mark, { remove: true });
+        closeDialog();
+    }), button('保存笔记', 'primary', save));
+    input.onkeydown = event => {
+        if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+            event.preventDefault();
+            action(save)();
+        }
+    };
+    body.append(el('blockquote', 'quote', label(mark)), input, actions);
+    input.focus();
+}
