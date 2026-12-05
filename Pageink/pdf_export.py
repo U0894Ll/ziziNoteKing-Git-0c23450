@@ -36,6 +36,30 @@ def place_psd(page, path):
         page.set_rotation(angle)
 
 
+def pressure_appearance(page, annot, samples, width, color):
+    """Keep the editable InkList and give its appearance the same widths as the reader."""
+    doc = page.parent
+    # MuPDF has already converted the InkList to PDF coordinates, including crop and rotation.
+    coords = doc.xref_get_key(annot.xref, "InkList")[1].strip("[]").split()
+    points = list(zip(coords[::2], coords[1::2]))
+    pressures = [sample[2] for sample in samples]
+    if len(pressures) == 1:
+        pressures.append(pressures[0])  # The PDF ink annotation uses a tiny segment for a dot.
+    commands = ["1 J 1 j", " ".join(f"{v:.6f}" for v in color) + " RG"]
+    previous_band = None
+    for index in range(1, len(points)):
+        band = int((pressures[index - 1] + pressures[index]) * 16 + .5)
+        if band != previous_band:
+            if previous_band is not None:
+                commands.append("S")
+            commands.extend([f"{width * (.3 + .7 * band / 32):.6f} w", " ".join(points[index - 1]) + " m"])
+            previous_band = band
+        commands.append(" ".join(points[index]) + " l")
+    commands.append("S")
+    appearance = doc.xref_get_key(annot.xref, "AP/N")[1]
+    doc.update_stream(int(appearance.split()[0]), "\n".join(commands).encode("ascii"))
+
+
 def add_mark(page, mark):
     kind = mark["kind"]
     if kind == "bookmark":
@@ -71,11 +95,14 @@ def add_mark(page, mark):
         if len(points)==1:
             points.append(points[0]+fitz.Point(.05,0))
         annot = page.add_ink_annot([[(p.x,p.y) for p in points]])
-        annot.set_border(width=mark["size"]*w/600*(.8 if kind=="ink" else 1))
+        legacy_ink = kind == "ink" and "pressure" not in mark
+        annot.set_border(width=mark["size"]*w/600*(.8 if legacy_ink else 1))
         annot.set_opacity(.46 if kind=="marker" else 1)
     annot.set_colors(stroke=color)
     annot.set_info(title="滋滋笔记大王",content=mark.get("note") or mark.get("text",""))
     annot.update()
+    if kind == "ink" and mark.get("pressure") is True:
+        pressure_appearance(page, annot, mark["points"], mark["size"] * w / 600, color)
 
 
 def export_pdf(doc, marks, edited, destination):

@@ -9,10 +9,11 @@ using System.Windows.Forms;
 
 [assembly: AssemblyProduct("滋滋笔记大王")]
 [assembly: AssemblyTitle("滋滋笔记大王安装程序")]
-[assembly: AssemblyVersion("1.2.0.0")]
 
 internal static class Setup {
-    const string ProductCode = "{9D165413-BAC5-5946-ADD8-CE8B6F2C7AC8}";
+    const string UpgradeCode = "{A040CFBE-6AEF-4950-B85C-D224A3ADAF10}";
+    [DllImport("msi.dll", CharSet=CharSet.Unicode)]
+    static extern uint MsiEnumRelatedProducts(string upgradeCode, uint reserved, uint index, StringBuilder productCode);
     [DllImport("msi.dll", CharSet=CharSet.Unicode)]
     static extern uint MsiGetProductInfo(string product, string property, StringBuilder buffer, ref uint length);
 
@@ -21,6 +22,15 @@ internal static class Setup {
         uint size = (uint)value.Capacity;
         if (MsiGetProductInfo(productCode, "InstallLocation", value, ref size) == 0 &&
             Directory.Exists(value.ToString())) return Path.GetFullPath(value.ToString()).TrimEnd('\\');
+        return null;
+    }
+
+    static string ExistingInstallation() {
+        var product = new StringBuilder(39);
+        for (uint i = 0; MsiEnumRelatedProducts(UpgradeCode, 0, i, product) == 0; i++) {
+            string folder = InstalledFolder(product.ToString());
+            if (folder != null) return folder;
+        }
         return null;
     }
 
@@ -78,7 +88,7 @@ internal static class Setup {
         string tmp = null;
         try {
             if (!Environment.Is64BitOperatingSystem) throw new PlatformNotSupportedException("需要 64 位 Windows。");
-            string installed=InstalledFolder(ProductCode) ?? InstalledFolder("{4EEEF4C9-E86F-4DD8-9EF7-8B9B64724B17}");
+            string installed=ExistingInstallation();
             string location=installed ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","Pageink");
             foreach (string arg in args) {
                 if (arg.StartsWith("/dir=",StringComparison.OrdinalIgnoreCase)) location=Destination(arg.Substring(5));
@@ -103,8 +113,10 @@ internal static class Setup {
             using (var engine=Process.Start(info)) {
                 engine.WaitForExit();
                 int code=engine.ExitCode;
-                if (!quiet && code!=1602) MessageBox.Show(code==0 || code==3010 ?
-                    "安装完成。\n"+location : "安装未完成。Windows Installer 错误代码 "+code+"。","滋滋笔记大王");
+                string message = code==0 || code==3010 ? "安装完成。\n"+location
+                    : code==1638 ? "已安装相同或更新版本的滋滋笔记大王。\n请先在 Windows 的「已安装的应用」中卸载，再运行本安装程序。"
+                    : "安装未完成。Windows Installer 错误代码 "+code+"。";
+                if (!quiet && code!=1602) MessageBox.Show(message,"滋滋笔记大王");
                 return code;
             }
         } catch (Exception ex) {

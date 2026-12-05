@@ -19,25 +19,30 @@ function addSettingsSearch(body, panes, choose) {
         '书架文件夹': '路径 导入 目录 扫描 子文件夹',
         '阅读布局': '滚动 翻页 连续 单页',
         '批注工具条位置': '工具栏 停靠 悬浮',
+        '阅读工具条位置': '工具栏 停靠 悬浮',
         '显示模式': '亮色 暗色 深色 夜间',
         '主题色': '配色 莫奈 Material You',
         '阅读扫描 PDF 时自动识别当前页': 'OCR 离线 文字识别 扫描件',
         '启用手写笔': '触控笔 数位板',
-        '过渡动画': '动效',
+        '过渡动画开关': '动效',
         '自定义网站地址': '网址 网站'
     };
     const entries = [];
     for (const [key, section] of Object.entries(panes)) {
         const category = section.querySelector('h3').textContent;
-        for (const row of section.children) {
-            if (!row.matches('label, button, .appearanceGroup')) continue;
+        const rows = Array.from(section.children).flatMap(child =>
+            child.matches('fieldset') ? Array.from(child.children) : [child]);
+        for (const row of rows) {
+            if (!row.matches('label, button, .appearanceGroup, [data-search]')) continue;
             const field = row.htmlFor ? document.getElementById(row.htmlFor) : null;
             const layout = row.nextElementSibling?.matches('.layoutChoices') ? row.nextElementSibling : null;
             const control = field || layout || row;
             const title = row.getAttribute('aria-label') || row.querySelector(':scope > label')?.textContent ||
                 Array.from(row.childNodes).filter(n => n.nodeType === Node.TEXT_NODE).map(n => n.textContent).join('').trim() || row.textContent;
-            const hint = [category, title, control.textContent, aliases[title] || ''].join(' ').toLowerCase();
-            entries.push({key, category, title, control, hint});
+            const group = row.closest('fieldset')?.querySelector('legend')?.textContent;
+            const location = group ? category + ' › ' + group : category;
+            const hint = [location, title, control.textContent, aliases[title], row.dataset.search].join(' ').toLowerCase();
+            entries.push({key, category: location, title, control, hint});
         }
     }
     function reset() {
@@ -63,7 +68,8 @@ function addSettingsSearch(body, panes, choose) {
         results.replaceChildren();
         for (const entry of entries.filter(item => tokens.every(t => item.hint.includes(t)))) {
             const result = button('', 'settingsResult', () => show(entry));
-            result.append(el('strong', '', entry.title), el('small', '', entry.category));
+            result.append(el('strong', '', entry.title));
+            if (entry.title !== entry.category) result.append(el('small', '', entry.category));
             results.append(result);
         }
         if (!results.childElementCount) results.append(el('p', 'muted', '没有找到匹配的设置'));

@@ -21,6 +21,13 @@ if(desktopWindow){
     caption('关闭窗口','close','close').classList.add('closeWindow');
     header.append(controls);
     desktopWindow.addEventListener('message',e=>{
+        if(e.data==='note-handwriting-fallback'){
+            if(document.activeElement?.matches('#dialog textarea[aria-label="文字笔记"]')){
+                navigator.virtualKeyboard?.show();
+                say('若未弹出手写板，请在 Windows 触摸键盘中选择手写布局');
+            }
+            return;
+        }
         const full=e.data==='fullscreen',large=e.data==='maximized';
         document.body.classList.toggle('nativeFullscreen',full);
         maximize.innerHTML=icon(large?'restore':'maximize');

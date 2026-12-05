@@ -26,5 +26,11 @@ foreach ($name in 'Core','WinForms') {
 Copy-Item "$SdkDirectory/runtimes/win-x64/native/WebView2Loader.dll" $sites -Force
 foreach ($entry in @('Reader','Site')) {
     $output = if ($entry -eq 'Reader') { 'PageinkReader' } else { 'PageinkSites' }
-    Compile @("/out:$sites\$output.exe","/win32icon:$app\reader.ico","/reference:$sites\Microsoft.Web.WebView2.Core.dll","/reference:$sites\Microsoft.Web.WebView2.WinForms.dll","/reference:System.Drawing.dll","/reference:System.Windows.Forms.dll","$sites\${entry}Window.cs")
+    $options = @("/out:$sites\$output.exe","/win32icon:$app\reader.ico","/reference:$sites\Microsoft.Web.WebView2.Core.dll","/reference:$sites\Microsoft.Web.WebView2.WinForms.dll","/reference:System.Drawing.dll","/reference:System.Windows.Forms.dll","$sites\${entry}Window.cs")
+    if ($entry -eq 'Reader') {
+        $options += @("/reference:$framework\System.Runtime.dll","/reference:$framework\System.Runtime.WindowsRuntime.dll",
+            "/reference:$metadata\Windows.Foundation.winmd","/reference:$metadata\Windows.UI.winmd",
+            "/reference:$env:CommonProgramFiles\Microsoft Shared\Ink\Microsoft.Ink.dll","$sites\NoteHandwriting.cs")
+    }
+    Compile $options
 }

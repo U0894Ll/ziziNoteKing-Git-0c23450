@@ -51,7 +51,41 @@ dialog:has(.settingsGrid){width:min(780px,94vw)}
 .prefNav .prefItem{flex:none;justify-content:flex-start;gap:12px;padding:11px 12px;color:var(--sub);font-size:13px;font-weight:530;border-radius:15px}
 .prefItem svg{width:17px;height:17px}.prefItem.chosen{background:var(--tint);color:var(--deep);font-weight:650}
 .prefPanes{min-height:325px}.prefSection h3,.optionHeading{font-size:17px;font-weight:610;margin:6px 0 12px}
+.aboutIdentity {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 18px;
+    border-radius: 18px;
+    background: var(--side);
+}
+.aboutIdentity img { flex: none; border-radius: 12px; }
+.aboutIdentity strong { display: block; font-size: 21px; font-weight: 620; }
+.aboutIdentity span { color: var(--sub); font-size: 13px; }
+.aboutSummary { margin: 16px 0; font-size: 14px; line-height: 1.7; }
+.aboutDetails {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: baseline;
+    gap: 12px 20px;
+    margin: 0;
+    border-top: 1px solid var(--line);
+    padding-top: 14px;
+    font-size: 13px;
+}
+.aboutDetails dt { color: var(--sub); }
+.aboutDetails dd { margin: 0; overflow-wrap: anywhere; user-select: text; }
+.aboutProject { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.projectLink { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 14px; border-radius: 24px; background: var(--tint); color: var(--deep); text-decoration: none; font-weight: 600; }
+.projectLink:hover { background: color-mix(in srgb, var(--tint) 88%, var(--deep)); }
+.projectLink:focus-visible { outline: 2px solid var(--deep); outline-offset: 3px; }
+.projectLink svg { width: 18px; height: 18px; flex: none; }
+.projectLink svg:last-child { width: 14px; height: 14px; }
 .prefSection .switchRow{min-height:46px;padding:9px 0}.appearanceGroup{margin-bottom:15px}
+.homeSetting + .appearanceGroup{margin-top:16px}
+.pagingSettings{min-width:0;margin:8px 0 12px;padding:10px 14px 12px;border:1px solid var(--line);border-radius:16px}
+.pagingSettings legend{padding:0 6px;color:var(--deep);font-size:14px;font-weight:600}
+.pagingSettings .muted:last-child{margin-bottom:0}
 .homeSetting{width:100%;min-height:62px;margin:0 0 4px;padding:10px 14px;display:flex;align-items:center;gap:14px;border:0;border-radius:10px;text-align:left;background:var(--side);color:var(--ink)}
 .homeSetting:first-of-type{border-radius:18px 18px 10px 10px}.homeSetting:last-of-type{border-radius:10px 10px 18px 18px}
 .homeSetting:hover,.homeSetting:focus-visible{background:var(--tint)}.homeSetting svg{flex:none;width:20px;height:20px;color:var(--deep)}.homeSetting svg:last-child{width:16px}

@@ -3,11 +3,15 @@ import gzip
 import io
 import tarfile
 from pathlib import Path
+from runpy import run_path
 import hashlib
 
 root=Path(__file__).resolve().parents[1]
 app=root/'Pageink'
-out=root/'installers/pageink_1.2.0-2_all.deb'
+release=run_path(str(app/'app_version.py'))
+version=release['VERSION']
+deb_version=f"{version}-{release['PACKAGE_REVISION']}"
+out=root/'installers'/f'pageink_{deb_version}_all.deb'
 out.parent.mkdir(exist_ok=True)
 files={}
 def add(path,data,mode=0o644):
@@ -28,7 +32,7 @@ Categories=Office;Viewer;
 Keywords=PDF;EPUB;MOBI;Reader;OCR;
 ''')
 add('usr/share/icons/hicolor/512x512/apps/pageink.png',(app/'web/icon.png').read_bytes())
-add('usr/share/doc/pageink/README.zh_CN','''滋滋笔记大王 1.2.0
+add('usr/share/doc/pageink/README.zh_CN',f'''滋滋笔记大王 {version}
 从应用菜单打开「滋滋笔记大王」，也可在终端运行 pageink。
 默认数据保存在 ~/.local/share/pageink；如配置了 XDG_DATA_HOME，则保存在该目录下的 pageink。
 单按 Alt 向后翻一页，快速连按会累计页数。按住空格并拖动可平移书页。
@@ -42,7 +46,7 @@ add('usr/share/doc/pageink/LICENSE',(root/'LICENSE').read_bytes())
 add('usr/share/doc/pageink/THIRD_PARTY_NOTICES.md',(root/'THIRD_PARTY_NOTICES.md').read_bytes())
 size=(sum(len(b) for b,_ in files.values())+1023)//1024
 control=f"""Package: pageink
-Version: 1.2.0-2
+Version: {deb_version}
 Architecture: all
 Maintainer: Pageink Project <pageink@localhost>
 Section: text

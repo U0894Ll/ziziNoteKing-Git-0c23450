@@ -1,16 +1,45 @@
 'use strict';
 const viewport=$('#viewport');
 const mountedPages=new Map();
-const geometry=new Map();
+// Cache original page assets for the open book only. OCR and external edits can change independently.
+const maxAssetBytes = 12 * 1024 * 1024;
+function createPageCache() { return { entries: new Map(), bytes: 0 }; }
+let pageCache = null;
+
+async function pageBlob(surface, url, cacheable) {
+    const cache = cacheable && surface.cache;
+    const hit = cache && cache.entries.get(url);
+    if (hit) {
+        cache.entries.delete(url);
+        cache.entries.set(url, hit);
+        return hit;
+    }
+    const signal = surface.controller.signal;
+    const response = await fetch(url, { signal });
+    if (!response.ok) throw Error((await response.json().catch(() => ({}))).error || '书页读取失败');
+    const blob = await response.blob();
+    if (cache && !signal.aborted && blob.size <= maxAssetBytes && !cache.entries.has(url)) {
+        while (cache.entries.size >= 48 || cache.bytes + blob.size > maxAssetBytes) {
+            const oldest = cache.entries.keys().next().value;
+            cache.bytes -= cache.entries.get(oldest).size;
+            cache.entries.delete(oldest);
+        }
+        cache.entries.set(url, blob);
+        cache.bytes += blob.size;
+    }
+    return blob;
+}
+const flowGap=18;
+let pageFlow=null;
 let slots=[],layoutKey='',activeSurface=null,scrollFrame=0,heldPointer=null;
 let sizeFrame=0,qualityTimer=0,scrollTarget=null;
 let zoomFrame=0,requestedZoom=null,pinch=null;
 let positionQueue=Promise.resolve(),lastPosition='';
 function storePosition(){
-    const book=state.book.id,page=state.page,key=book+':'+page;
+    const book=state.book.id,fontSize=state.book.fontSize,page=state.page,key=[book,fontSize,page].join(':');
     if(lastPosition===key)return positionQueue;
     lastPosition=key;
-    positionQueue=positionQueue.catch(()=>{}).then(()=>post('position',{book,page})).catch(e=>{if(lastPosition===key)lastPosition='';say(e.message)});
+    positionQueue=positionQueue.catch(()=>{}).then(()=>post('position',{book,fontSize,page})).catch(e=>{if(lastPosition===key)lastPosition='';say(e.message)});
     return positionQueue;
 }
 function unmount(surface){
@@ -18,18 +47,21 @@ function unmount(surface){
     if(surface.imageUrl)URL.revokeObjectURL(surface.imageUrl);
     surface.node.replaceChildren();surface.node.removeAttribute('id');surface.node.classList.remove('drawing');
     mountedPages.delete(surface.page);
+    if(pageFlow)surface.node.remove();
     if(activeSurface===surface)activeSurface=null;
 }
 function clearPages(keepAlt=false){
+    inkPanel.hidePopover();
     resetHandInput(keepAlt);
     cancelAnimationFrame(zoomFrame);zoomFrame=0;requestedZoom=null;pinch=null;
     cancelAnimationFrame(scrollFrame);cancelAnimationFrame(sizeFrame);clearTimeout(qualityTimer);
     scrollFrame=0;scrollTarget=null;heldPointer=null;
     for(const s of mountedPages.values())unmount(s);
-    viewport.replaceChildren();slots=[];layoutKey='';activeSurface=null;
+    viewport.replaceChildren();slots=[];pageFlow=null;layoutKey='';activeSurface=null;
 }
 function paintMode(s){
-    const drawing=isShape(state.mode)||['ink','erase'].includes(state.mode)||(state.mode==='highlight'&&(state.free||!s.meta.lines.length));
+    if(state.mode!=='highlight')s.node.classList.remove('penContact');
+    const drawing=isShape(state.mode)||['ink','erase'].includes(state.mode)||(state.mode==='highlight'&&!isEpubBook()&&(state.free||!s.meta.lines.length));
     s.node.classList.toggle('drawing',drawing);
     renderMarks(s);
 }
@@ -49,12 +81,11 @@ function desiredPixels(s){
 }
 async function loadImage(s,meta,px){
     const sequence=++s.imageSequence;
-    const base='/api/image?id='+s.book+'&p='+s.page+'&px='+px;
+    const base='/api/image?id='+s.book+'&p='+s.page+'&px='+px+s.fontQuery;
     const edited=Boolean(meta.sai&&state.showEdited);
     const fetchImage=async(useEdit)=>{
-        const response=await fetch(base+'&edited='+(useEdit?'1':'0')+'&v='+meta.sai,{signal:s.controller.signal});
-        if(!response.ok)throw Error('书页图像读取失败');
-        const objectUrl=URL.createObjectURL(await response.blob());
+        const path = useEdit ? base+'&edited=1&v='+meta.sai : base+'&edited=0';
+        const objectUrl=URL.createObjectURL(await pageBlob(s,path,!useEdit));
         try{const probe=new Image();probe.src=objectUrl;await probe.decode();return objectUrl}
         catch(e){URL.revokeObjectURL(objectUrl);throw e}
     };
@@ -70,10 +101,18 @@ function mountPage(node){
     if(existing)return existing;
     node.replaceChildren($('#pageTemplate').content.cloneNode(true));
     const [img,text,ink,hit]=node.children;
-    const s={node,img,text,ink,hit,page:n,book:state.book.id,meta:null,pixels:0,imageSequence:0,controller:new AbortController()};
+    const fontQuery=isEpubBook()?'&fontSize='+state.book.fontSize:'';
+    const s={node,img,text,ink,hit,page:n,book:state.book.id,fontQuery,cache:pageCache,meta:null,pixels:0,imageSequence:0,controller:new AbortController()};
     mountedPages.set(n,s);bindInput(s);
     s.ready=(async()=>{
-        const meta=await request('/api/page?id='+s.book+'&p='+n,{signal:s.controller.signal});
+        const path='/api/page?id='+s.book+'&p='+n+s.fontQuery;
+        let meta;
+        if(isEpubBook()){
+            const blob=await pageBlob(s,path,true);
+            meta=JSON.parse(await blob.text());
+        }else{
+            meta=await request(path,{signal:s.controller.signal});
+        }
         if(s.controller.signal.aborted)return;
         node.style.setProperty('--page-ratio',meta.width+' / '+meta.height);
         await loadImage(s,meta,desiredPixels(s));
@@ -83,23 +122,30 @@ function mountPage(node){
         buildText(s);fitText(s);paintMode(s);autoRecognize(s);
     })().catch(e=>{
         if(s.controller.signal.aborted)return;
-        say(e.message);const retry=button('重新载入第 '+(n+1)+' 页','pill',async()=>{const active=activeSurface===s;unmount(s);const fresh=mountPage(node);if(active)markActive(fresh);await fresh.ready});node.append(retry);
+        say(e.message);const retry=button('重新载入第 '+(n+1)+' 页','pill',async()=>{const active=activeSurface===s;unmount(s);const fresh=mountPage(slotForPage(n));if(active)markActive(fresh);await fresh.ready});node.append(retry);
     });
     return s;
 }
 function updateSize(preview=false){
-    if(!slots.length)return;
+    if(!pageFlow&&!slots.length)return;
     const css=getComputedStyle(viewport);
     const available=viewport.clientWidth-parseFloat(css.paddingLeft)-parseFloat(css.paddingRight);
     let base=Math.min(750,Math.max(100,available));
     if(inSpread())base=Math.min(base,Math.max(40,(available-12)/2));
-    if(inSpread() || (preferences.layout==='single'&&preferences.wheelTurns)){
+    if(!pageFlow && (inSpread() || (preferences.layout==='single'&&preferences.wheelTurns))){
         const box=slots[0];
         const bottom=document.documentElement.dataset.toolDock==='float'?78:parseFloat(css.paddingBottom);
         const availableHeight=Math.max(110,viewport.clientHeight-parseFloat(css.paddingTop)-bottom);
         base=Math.min(base,availableHeight*Math.min(...(inSpread()?slots:[box]).map(node=>Number(node.dataset.ratio))));
     }
-    viewport.style.setProperty('--paper-width',Math.round(base*state.zoom)+'px');
+    const width=Math.round(base*state.zoom);
+    viewport.style.setProperty('--paper-width',width+'px');
+    updateNibCursor(width);
+    if(pageFlow&&pageFlow.width!==width){
+        pageFlow.width=width;
+        pageFlow.node.style.height=flowTop(pageFlow.sizes.length)-flowGap+'px';
+        for(const s of mountedPages.values())s.node.style.top=flowTop(s.page)+'px';
+    }
     $('#zoom').textContent=Math.round(state.zoom*100)+'%';
     for(const s of mountedPages.values()){
         if(!s.meta)continue;
@@ -130,35 +176,68 @@ function scheduleQuality(){
         }
     },170);
 }
-function resizePaper(){updateSize();scheduleWindow();scheduleQuality()}
+function resizePaper(){
+    if(pageFlow?.width){
+        const oldWidth=pageFlow.width;
+        const topOffset=()=>viewport.getBoundingClientRect().top-pageFlow.node.getBoundingClientRect().top;
+        const top=topOffset(),page=flowIndexAt(top);
+        const within=top-flowTop(page);
+        updateSize();
+        if(pageFlow.width!==oldWidth){
+            // A negative offset is in the fixed gap immediately before the page.
+            const offset=within<0?within:within*pageFlow.width/oldWidth;
+            viewport.scrollTop+=flowTop(page)+offset-topOffset();
+        }
+    }else updateSize();
+    scheduleWindow();scheduleQuality();
+}
 new ResizeObserver(()=>{cancelAnimationFrame(sizeFrame);sizeFrame=requestAnimationFrame(resizePaper)}).observe(viewport);
-// Binary search the reserved page rectangles. Large books only mount nearby text and ink layers.
-function indexAt(y){
-    let lo=0,hi=slots.length-1;
-    while(lo<hi){const mid=(lo+hi)>>1;if(slots[mid].getBoundingClientRect().bottom<y)lo=mid+1;else hi=mid}
+// The cumulative heights are in units of one paper width; gaps stay fixed while zooming.
+function createFlow(sizes){
+    const heights=new Float64Array(sizes.length+1);
+    for(let i=0;i<sizes.length;i++)heights[i+1]=heights[i]+sizes[i][1]/sizes[i][0];
+    return {node:el('div','pageFlow'),sizes,heights,width:0};
+}
+function flowTop(page){return pageFlow.heights[page]*pageFlow.width+page*flowGap}
+function flowIndexAt(offset){
+    let lo=0,hi=pageFlow.sizes.length-1;
+    while(lo<hi){
+        const mid=Math.floor((lo+hi)/2);
+        if(flowTop(mid+1)-flowGap<offset)lo=mid+1;
+        else hi=mid;
+    }
     return lo;
+}
+function slotForPage(page){
+    if(!pageFlow)return slots.find(node=>Number(node.dataset.page)===page);
+    const existing=mountedPages.get(page);
+    if(existing)return existing.node;
+    const node=createSlot(page,pageFlow.sizes[page]);
+    node.style.top=flowTop(page)+'px';
+    const after=Array.from(pageFlow.node.children).find(other=>Number(other.dataset.page)>page);
+    pageFlow.node.insertBefore(node,after||null);
+    return node;
 }
 function visibleWindow(){
     scrollFrame=0;
-    if(!slots.length||!$('#home').hidden)return;
-    if(inSpread()){for(const node of slots)mountPage(node);return}
+    if(!$('#home').hidden)return;
+    if(!pageFlow){for(const node of slots)mountPage(node);return}
     const r=viewport.getBoundingClientRect();
-    const selected=scrollTarget??Number(slots[indexAt(r.top+Math.min(160,r.height*.28))].dataset.page);
-    const lo=indexAt(r.top-r.height*.8),hi=indexAt(r.bottom+r.height*.8);
+    const top=r.top-pageFlow.node.getBoundingClientRect().top;
+    const selected=scrollTarget??flowIndexAt(top+Math.min(160,r.height*.28));
+    const lo=flowIndexAt(top-r.height*.8),hi=flowIndexAt(top+r.height*1.8);
     const keep=new Set();
-    for(let i=lo;i<=hi;i++)keep.add(Number(slots[i].dataset.page));
-    if(heldPointer!==null||draft||touches.size||selection||$('#dialog').open)keep.add(state.page);
-    else{
-        const node=preferences.layout==='single'?slots[0]:slots[selected];
-        if(node)markActive(mountPage(node));
-    }
+    for(let i=lo;i<=hi;i++)keep.add(i);
+    if(heldPointer===null&&!draft&&!touches.size&&!selection&&!$('#dialog').open)
+        markActive(mountPage(slotForPage(selected)));
     keep.add(state.page);
-    for(const n of keep){const node=preferences.layout==='single'?slots[0]:slots[n];if(node)mountPage(node)}
+    for(const n of keep)mountPage(slotForPage(n));
     for(const s of mountedPages.values())if(!keep.has(s.page))unmount(s);
 }
 function scheduleWindow(){if(!scrollFrame)scrollFrame=requestAnimationFrame(visibleWindow)}
 viewport.addEventListener('scroll',scheduleWindow,{passive:true});
 viewport.addEventListener('pointerdown',e=>{
+    if(activeTextPen && activeTextPen.id!==e.pointerId){e.preventDefault();e.stopPropagation();return}
     if(handActive()||draft)return;
     const node=e.target.closest('.paper');
     if(node){
@@ -190,17 +269,23 @@ async function jump(index,force=false,altRequest=null){
     const previousPage=state.page;
     if(rebuild){
         clearPages(!!altRequest);state.meta=null;
-        let sizes=geometry.get(book.id);
-        if(!sizes){const fetched=await request('/api/page-sizes?id='+book.id);if(token!==state.version)return;sizes=fetched;geometry.set(book.id,sizes)}
+        let sizes=book.pageSizes;
+        if(!sizes){sizes=await request('/api/page-sizes?id='+book.id);if(token!==state.version)return;book.pageSizes=sizes}
         if(token!==state.version)return;
-        slots=flow?sizes.map((size,n)=>createSlot(n,size)):sizes.slice(first,first+(spread?2:1)).map((size,i)=>createSlot(first+i,size));
+        if(flow){
+            pageFlow=createFlow(sizes);
+            viewport.replaceChildren(pageFlow.node);
+        }else{
+            slots=sizes.slice(first,first+(spread?2:1)).map((size,i)=>createSlot(first+i,size));
+            viewport.replaceChildren(...slots);
+        }
         viewport.classList.toggle('spread',spread);
-        viewport.replaceChildren(...slots);layoutKey=key;viewport.classList.toggle('continuous',flow);updateSize();
+        layoutKey=key;viewport.classList.toggle('continuous',flow);updateSize();
     }else if(force&&mountedPages.has(page)){
         unmount(mountedPages.get(page));
     }
     clearSelection();draft=null;heldPointer=null;touches.clear();scrollTarget=page;
-    const node=flow?slots[page]:slots[page-first];
+    const node=slotForPage(page);
     if(rebuild||!force||page!==previousPage){
         const top=viewport.getBoundingClientRect().top;
         viewport.scrollTop+=node.getBoundingClientRect().top-top-parseFloat(getComputedStyle(viewport).paddingTop);
@@ -212,13 +297,15 @@ async function jump(index,force=false,altRequest=null){
     await s.ready;if(token===state.version)await storePosition();
 }
 function changeZoom(value,clientX,clientY){
-    if(!slots.length)return;
+    if(!pageFlow&&!slots.length)return;
     const next=Math.max(.5,Math.min(3,value));
     if(next===state.zoom)return;
     const v=viewport.getBoundingClientRect();
     const x=Math.max(v.left,Math.min(v.right,clientX??(v.left+v.width*.5)));
     const y=Math.max(v.top,Math.min(v.bottom,clientY??(v.top+v.height*.45)));
-    const node=(inSpread()?slots.find(s=>x<=s.getBoundingClientRect().right)||slots.at(-1):slots[indexAt(y)]),before=node.getBoundingClientRect();
+    const node=pageFlow?mountPage(slotForPage(flowIndexAt(y-pageFlow.node.getBoundingClientRect().top))).node:
+        slots.find(s=>x<=s.getBoundingClientRect().right)||slots.at(-1);
+    const before=node.getBoundingClientRect();
     const fx=(x-before.left)/before.width,fy=(y-before.top)/before.height;
     state.zoom=next;updateSize(true);
     const after=node.getBoundingClientRect();
@@ -259,7 +346,7 @@ let wheelAmount=0,lastWheel=0,lastTurn=0;
 window.addEventListener('wheel',e=>{
     if(e.ctrlKey){
         e.preventDefault();
-        if(!$('#home').hidden||$('#dialog').open||!slots.length||!e.deltaY)return;
+        if(!$('#home').hidden||$('#dialog').open||(!pageFlow&&!slots.length)||!e.deltaY)return;
         const delta=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?viewport.clientHeight:1);
         queueZoom((requestedZoom?.value??state.zoom)*Math.exp(-Math.max(-240,Math.min(240,delta))*.0018),e.clientX,e.clientY);
         return;

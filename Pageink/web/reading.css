@@ -74,9 +74,14 @@ dialog #clockNotice{position:static;margin-bottom:12px}
 
 #viewport.spread {display:flex;align-items:flex-start;justify-content:safe center;gap:12px}
 #viewport.spread .paper {margin:0}
+.pageFlow {position:relative;width:var(--paper-width);margin:0 auto}
+#viewport.continuous .pageFlow>.paper {position:absolute;left:0;margin:0}
 #sideList.thumbnails {position:relative;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-content:start;gap:8px}
 .thumb {display:flex;flex-direction:column;align-items:center;padding:6px;gap:4px;border:1px solid var(--line);border-radius:10px;color:var(--ink)}
 .thumb img {width:100%;height:114px;object-fit:contain}
 .thumb[aria-current=page] {outline:2px solid var(--accent);outline-offset:-2px;background:var(--tint)}
 #selectionBar:not([hidden]) {display:flex;gap:3px}
 #selectionBar button {white-space:nowrap;padding-inline:10px}
+
+.paper.penContact { touch-action: none; user-select: none; }
+.paper .penPreview { pointer-events: none; opacity: .47; }

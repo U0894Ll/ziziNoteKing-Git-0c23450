@@ -3,9 +3,10 @@ const $=s=>document.querySelector(s);
 const $$=s=>[...document.querySelectorAll(s)];
 const svgNS='http://www.w3.org/2000/svg';
 const state={book:null,page:0,meta:null,books:[],tab:'toc',mode:'read',zoom:1,history:[],version:0,theme:'iris',sai:'',showEdited:true,free:false};
-const brush={ink:{color:'#373042',size:2.2},highlight:{color:'#eed55f',size:14}};
+const brush={ink:{color:'#373042',size:2.2,pressure:true,presets:[]},highlight:{color:'#eed55f',size:14}};
 let draft=null,selection=null,noticeTimer=null,activeChapter=-1;
 const touches=new Map();
+function isEpubBook(book=state.book){return book?.ext==='.epub'}
 function el(tag,cls,txt){const n=document.createElement(tag);if(cls)n.className=cls;if(txt!=null)n.textContent=txt;return n}
 function svg(tag,attrs){const n=document.createElementNS(svgNS,tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,v);return n}
 function say(msg){const t=$('#toast');t.textContent=msg;t.hidden=false;clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>t.hidden=true,3700)}
@@ -19,7 +20,18 @@ $('#close').onclick=closeDialog;
 $('#dialog').onclick=e=>{if(e.target===$('#dialog')){const r=e.target.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)closeDialog()}};
 function setTheme(theme){state.theme=theme||'iris';document.documentElement.dataset.theme=state.theme}
 function url(route,extra=''){return '/api/'+route+'?id='+state.book.id+'&p='+state.page+extra}
-function thisPage(){return state.book.marks.filter(m=>m.page===state.page)}
+function marksOnPage(page){
+    const result=[];
+    for(const mark of state.book.marks){
+        if(mark.page===page)result.push(mark);
+        else if(mark.continuations){
+            const part=mark.continuations.find(item=>item.page===page);
+            if(part)result.push({...mark,...part});
+        }
+    }
+    return result;
+}
+function thisPage(){return marksOnPage(state.page)}
 function label(m){return m.text||shapeNames[m.kind]||textMarkNames[m.kind]||({marker:'自由荧光笔',ink:'手写笔迹',bookmark:'书签',highlight:'文字高亮'})[m.kind]}
 function showSide(on){$('#sidebar').hidden=!on;$('#showSide').hidden=on;resizePaper()}
 $('#showSide').onclick=()=>showSide(true);$('#hideSide').onclick=()=>showSide(false);
@@ -55,6 +67,8 @@ function buildText(surface) {
 }
 function getBrush(){return brush[(state.mode==='ink'||isShape(state.mode))?'ink':'highlight']}
 function setMode(mode){
+    if(isEpubBook()&&!['read','hand','highlight'].includes(mode))mode='read';
+    if(mode!=='ink')inkPanel.hidePopover();
     state.mode=mode;clearSelection();draft=null;
     if(!handActive())endHandDrag();
     syncModeButtons();
@@ -63,6 +77,7 @@ function setMode(mode){
 
 }
 $$('[data-mode]').forEach(b=>b.onclick=action(event=>{
+    if(b.dataset.mode==='ink' && openPenOnRepeat(event))return;
     if(event.detail) viewport.focus({preventScroll:true});
     return chooseMode(b.dataset.mode);
 }));
@@ -131,6 +146,7 @@ async function openBook(id){
 function absolute(p,meta=state.meta){return [p[0]*meta.width,p[1]*meta.height]}
 function strokeShape(m,meta=state.meta){
     if(isShape(m.kind))return geometryShape(m,meta);
+    if(m.kind==='ink' && typeof m.pressure==='boolean')return makeInkStroke(m,meta).node;
     const pts=m.points.map(p=>absolute(p,meta));const width=m.size*meta.width/600;
     if(m.kind==='marker'){
         if(pts.length===1)pts.push([pts[0][0]+.01,pts[0][1]]);
@@ -150,7 +166,7 @@ function renderMarks(surface=mountedPages.get(state.page)){
     if(!surface?.meta)return;const layer=surface.ink,hit=surface.hit;layer.replaceChildren();hit.replaceChildren();
     const highlights=svg('g',{opacity:.47});
     layer.append(highlights);
-    for(const m of state.book.marks.filter(m=>m.page===surface.page)){
+    for(const m of marksOnPage(surface.page)){
         if(m.kind==='bookmark')continue;
         if(isTextMark(m.kind)){
             if(m.kind!=='highlight') layer.append(textLineShape(m,surface.meta));
@@ -165,14 +181,13 @@ function renderMarks(surface=mountedPages.get(state.page)){
             layer.append(shape);
         }
     }
-    if(draft?.mark&&surface.page===state.page){draft.node=strokeShape(draft.mark);layer.append(draft.node)}
+    if(draft?.mark&&surface.page===state.page)layer.append(draft.node)
 }
-function pos(e){const r=$('#paper').getBoundingClientRect();return [Math.max(0,Math.min(1,(e.clientX-r.left)/r.width)),Math.max(0,Math.min(1,(e.clientY-r.top)/r.height)),e.pointerType==='pen'?e.pressure||.15:.75]}
+function pos(e,r=activeSurface.node.getBoundingClientRect()){return [Math.max(0,Math.min(1,(e.clientX-r.left)/r.width)),Math.max(0,Math.min(1,(e.clientY-r.top)/r.height)),e.pointerType==='pen'?e.pressure||.15:.75]}
 function atPoint(p,surface=activeSurface){
     const meta=surface.meta;
     const [x,y]=absolute(p,meta);
-    return state.book.marks.slice().reverse().find(m=>{
-        if(m.page!==surface.page)return false;
+    return marksOnPage(surface.page).reverse().find(m=>{
         if(isTextMark(m.kind))return m.rects.some(r=>p[0]>=r[0]&&p[0]<=r[2]&&p[1]>=r[1]&&p[1]<=r[3]);
         if(isShape(m.kind)){
             const shape=surface.ink.querySelector('[data-mark-id="'+CSS.escape(m.id)+'"]');
@@ -184,33 +199,63 @@ function atPoint(p,surface=activeSurface){
     })
 }
 function bindInput(surface){
+bindPenHighlight(surface);
 const ink=surface.ink;
 surface.text.addEventListener('pointerup',onTextPointerUp);
 
 ink.onpointerdown=e=>{
+    if(isEpubBook())return;
     if(surface!==activeSurface||!surface.node.classList.contains('drawing')||!surface.meta||e.button!==0)return;
     if(e.pointerType==='touch' && (pinch||draft?.type==='pen'||performance.now()-lastPenContact<350))return;
     if(e.pointerType==='pen'){touches.clear();lastPenContact=performance.now()}
     ink.setPointerCapture(e.pointerId);
     if(e.pointerType==='touch'&&(!state.fingerInk||draft?.type==='pen')){touches.set(e.pointerId,[e.clientX,e.clientY]);return}
-    if(draft)return;const p=pos(e);const b=getBrush();const prior=atPoint(p);
-    draft={pointer:e.pointerId,type:e.pointerType,start:[e.clientX,e.clientY],prior,mark:state.mode==='erase'?null:{kind:isShape(state.mode)?state.mode:state.mode==='ink'?'ink':'marker',color:b.color,size:b.size,points:[p]}};renderMarks();
+    if(draft)return;
+    const b=getBrush(), pen=state.mode==='ink';
+    const p=pen?inkSample(e,surface.node.getBoundingClientRect(),b.pressure):pos(e);
+    const prior=pen?null:atPoint(p);
+    draft={pointer:e.pointerId,type:e.pointerType,start:[e.clientX,e.clientY],prior,mark:state.mode==='erase'?null:{kind:isShape(state.mode)?state.mode:state.mode==='ink'?'ink':'marker',color:b.color,size:b.size,points:[p]}};
+    if(draft.mark){
+        if(pen){
+            draft.mark.pressure=b.pressure;
+            draft.live=makeInkStroke(draft.mark,surface.meta);
+            draft.node=draft.live.node;
+        }else draft.node=strokeShape(draft.mark,surface.meta);
+        ink.append(draft.node);
+    }
 };
 ink.onpointermove=e=>{
     if(e.pointerType==='pen'&&e.buttons)lastPenContact=performance.now();
     if(touches.has(e.pointerId)){
         const prev=touches.get(e.pointerId),v=$('#viewport');
-        if(touches.size===1){v.scrollLeft+=prev[0]-e.clientX;v.scrollTop+=prev[1]-e.clientY}
+        if(touches.size===1){if(!panLocked('x'))v.scrollLeft+=prev[0]-e.clientX;if(!panLocked('y'))v.scrollTop+=prev[1]-e.clientY}
         touches.set(e.pointerId,[e.clientX,e.clientY]);return;
     }
     if(!draft||e.pointerId!==draft.pointer||!draft.mark)return;
     if(isShape(draft.mark.kind))draft.mark.points.length=1;
-    const batch=isShape(draft.mark.kind)?null:e.getCoalescedEvents?.();for(const pt of batch?.length?batch:[e])draft.mark.points.push(pos(pt));
-    const node=strokeShape(draft.mark);draft.node?.replaceWith(node);draft.node=node;
+    const bounds=surface.node.getBoundingClientRect();
+    const batch=isShape(draft.mark.kind)?null:e.getCoalescedEvents?.();
+    for(const pt of batch?.length?batch:[e]){
+        if(draft.live){
+            const last=draft.mark.points.at(-1);
+            const sample=inkSample(pt,bounds,draft.mark.pressure,last);
+            if(sample[0]===last[0]&&sample[1]===last[1])continue;
+            if(Math.hypot(pt.clientX-draft.start[0],pt.clientY-draft.start[1])>=5)draft.traveled=true;
+            draft.mark.points.push(sample);
+        }else draft.mark.points.push(pos(pt,bounds));
+    }
+    const stroke=draft;
+    if(!stroke.frame)stroke.frame=requestAnimationFrame(()=>{
+        stroke.frame=0;
+        if(draft!==stroke||surface!==activeSurface)return;
+        if(stroke.live){stroke.live.append();return}
+        const node=strokeShape(stroke.mark,surface.meta);stroke.node?.replaceWith(node);stroke.node=node;
+    });
 };
 ink.onpointerup=action(async e=>{
     touches.delete(e.pointerId);if(!draft||draft.pointer!==e.pointerId)return;const d=draft;draft=null;
-    const short=Math.hypot(e.clientX-d.start[0],e.clientY-d.start[1])<5;
+    const short=!d.traveled && Math.hypot(e.clientX-d.start[0],e.clientY-d.start[1])<5;
+    if(short&&d.live)d.prior=atPoint(d.mark.points[0],surface);
     if(state.mode==='erase'){const m=d.prior||atPoint(pos(e));if(m)await saveMark(m, { remove: true });return}
     if(short&&d.prior&&d.prior.kind!=='ink'){renderMarks();noteDialog(d.prior.id);return}
     if(isShape(d.mark.kind)){
@@ -218,9 +263,15 @@ ink.onpointerup=action(async e=>{
         const end=pos(e), start=d.mark.points[0];
         if(d.mark.kind!=='arrow' && (end[0]===start[0] || end[1]===start[1])){renderMarks();return}
         d.mark.points=[start,end];
-    }else if(!short)d.mark.points.push(pos(e));await addMark(d.mark);
+    }else if(d.live){
+        const last=d.mark.points.at(-1);
+        const end=inkSample(e,surface.node.getBoundingClientRect(),d.mark.pressure,last,true);
+        if(last[0]!==end[0]||last[1]!==end[1])d.mark.points.push(end);
+        d.live.append();
+    }else if(!short)d.mark.points.push(pos(e));
+    await addMark(d.mark,d.live?.node);
 });
-ink.onpointercancel=e=>{touches.delete(e.pointerId);if(draft?.pointer===e.pointerId){draft=null;renderMarks()}};
+ink.onlostpointercapture=ink.onpointercancel=e=>{touches.delete(e.pointerId);if(draft?.pointer===e.pointerId){draft=null;renderMarks()}};
 }
 let lastPenContact=-Infinity;
 $('#zoomIn').onclick=()=>changeZoom(state.zoom+.15);$('#zoomOut').onclick=()=>changeZoom(state.zoom-.15);$('#zoom').onclick=()=>changeZoom(1);
@@ -228,27 +279,54 @@ $('#prev').onclick=action(()=>jump(turnTarget(-1)));$('#next').onclick=action(()
 $('#pageNo').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();viewport.focus({preventScroll:true})}});
 document.onkeydown=e=>{if(!$('#home').hidden||$('#dialog').open||['INPUT','TEXTAREA'].includes(e.target.tagName))return;if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();action(undo)()}else if((preferences.arrowTurns&&['ArrowRight','ArrowLeft'].includes(e.key)||['PageUp','PageDown'].includes(e.key))&&!e.ctrlKey&&!e.altKey&&!e.metaKey){e.preventDefault();const next=turnTarget(['PageDown','ArrowRight'].includes(e.key)?1:-1);if(next>=0&&next<state.book.pages)action(()=>jump(next))()}};
 function loadPrefs(saved){
-    try{const p=JSON.parse(saved||'{}');for(const k of ['ink','highlight'])if(p[k])Object.assign(brush[k],p[k]);state.free=!!p.free;state.fingerInk=!!p.fingerInk}catch{}
+    try{const p=JSON.parse(saved||'{}');for(const k of ['ink','highlight'])if(p[k])Object.assign(brush[k],p[k]);brush.ink.pressure=brush.ink.pressure!==false;
+        if(!Array.isArray(brush.ink.presets))brush.ink.presets=[];
+        state.free=!!p.free;state.fingerInk=!!p.fingerInk}catch{}
 }
-let prefTimer;
-function saveBrush(){setMode(state.mode);clearTimeout(prefTimer);prefTimer=setTimeout(action(()=>post('settings',{brushes:{...brush,free:state.free,fingerInk:state.fingerInk}})),180)}
+let prefTimer, brushWrite=Promise.resolve();
+function flushBrushSave(){
+    if(!prefTimer)return brushWrite;
+    clearTimeout(prefTimer);prefTimer=0;
+    const payload=JSON.stringify({brushes:{...brush,free:state.free,fingerInk:state.fingerInk}});
+    const writing=brushWrite.then(()=>request('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:payload,keepalive:payload.length<16000}));
+    brushWrite=writing.catch(()=>{});
+    return writing;
+}
+function saveBrush(){
+    $('.swatch').style.background=getBrush().color;
+    updateNibCursor(parseFloat(viewport.style.getPropertyValue('--paper-width')));
+    clearTimeout(prefTimer);
+    prefTimer=setTimeout(action(flushBrushSave),100);
+}
+window.addEventListener('pagehide',()=>{flushBrushSave().catch(()=>{})});
 function brushPanel(){
-    const b=dialog('笔刷设置');const k=(state.mode==='ink'||isShape(state.mode))?'ink':'highlight';const current=brush[k];
-    const modes=el('div','options');for(const [mode,title] of (preferences.penEnabled?[['ink','手写笔'],['highlight','荧光笔']]:[['highlight','荧光笔']]))modes.append(button(title,'pill'+(k===mode?' chosen':''),()=>{chooseMode(mode);brushPanel()}));b.append(modes);
+    if(state.mode==='ink'){closeDialog();showInkPalette();return}
+    const epub=isEpubBook();
+    const b=dialog(epub?'文字高亮颜色':'笔刷设置');const k=(state.mode==='ink'||isShape(state.mode))?'ink':'highlight';const current=brush[k];
+    if(!epub){
+        const modes=el('div','options');for(const [mode,title] of (preferences.penEnabled?[['ink','手写笔'],['highlight','荧光笔']]:[['highlight','荧光笔']]))modes.append(button(title,'pill'+(k===mode?' chosen':''),()=>{chooseMode(mode);brushPanel()}));b.append(modes);
+    }
     const presets=el('div','options');const presetsForTool=k==='ink'?[['细线笔','#373042',1.5],['书写笔','#373042',3],['红色批改笔','#af435f',3.5]]:[['重点黄','#eed55f',14],['定义绿','#b6cf85',12],['疑问紫','#b9a1e0',12]];
-    for(const [name,color,size] of presetsForTool)presets.append(button(name,'pill',()=>{Object.assign(current,{color,size});saveBrush();brushPanel()}));
+    for(const [name,color,size] of presetsForTool)presets.append(button(name,'pill',()=>{current.color=color;if(!epub)current.size=size;saveBrush();brushPanel()}));
     b.append(el('label','','常用预设'),presets);
     const colors=el('div','options');for(const col of (k==='ink'?['#373042','#554695','#af435f','#326a81','#41765e']:['#eed55f','#b6cf85','#b9a1e0','#ef9ea5','#83cbe0'])){const n=button('','color'+(current.color===col?' chosen':''),()=>{current.color=col;saveBrush();brushPanel()});n.style.background=col;n.setAttribute('aria-label',col);colors.append(n)}
-    b.append(el('label','','颜色'),colors);const l=el('label','','粗细 · '+current.size);const range=el('input','field');range.type='range';range.min=k==='ink'?1:4;range.max=k==='ink'?12:32;range.step=.5;range.value=current.size;range.oninput=()=>{current.size=+range.value;l.textContent='粗细 · '+current.size;saveBrush()};b.append(l,range);
+    b.append(el('label','','颜色'),colors);
+    if(epub)return;
+    const l=el('label','','粗细 · '+current.size);const range=el('input','field');range.type='range';range.min=k==='ink'?1:4;range.max=k==='ink'?12:32;range.step=.5;range.value=current.size;range.oninput=()=>{current.size=+range.value;l.textContent='粗细 · '+current.size;saveBrush()};b.append(l,range);
     const opt=(title,checked,cb)=>{const wrap=el('label','options');const c=el('input');c.type='checkbox';c.checked=checked;c.onchange=()=>cb(c.checked);wrap.append(c,document.createTextNode(title));b.append(wrap)};
     if(k==='highlight')opt('自由划线（有文字时也使用画笔）',state.free,on=>{state.free=on;setMode('highlight');saveBrush()});
     opt('用手指书写（关闭时手指拖动页面）',!!state.fingerInk,on=>{state.fingerInk=on;saveBrush()});
 }
 $('#shapeTool').onclick=chooseShape;
 $('#penSettings').onclick=brushPanel;
-async function launchSai(){if(!state.linux&&!state.sai)return settings(true);await post('sai',{book:state.book.id,page:state.page});say('已打开本页，可在 Handwriting 层书写')}
+async function launchSai(){
+    if(isEpubBook())return;
+    if(!state.linux&&!state.sai)return settings(true);
+    const result=await post('sai',{book:state.book.id,page:state.page});
+    say(result.fitted===false?'书页已发送到 SAI 2，可按 Ctrl+0 适应窗口':'已打开本页，可在 Handwriting 层书写');
+}
 async function refreshSai(){
-    if(!$('#home').hidden||!preferences.autoSai||!state.meta||document.hidden||draft)return;
+    if(!$('#home').hidden||isEpubBook()||!preferences.autoSai||!state.meta||document.hidden||draft)return;
     const surface=activeSurface,version=state.version;
     const edited=await request(url('sai-state'));
     if(version===state.version&&activeSurface===surface&&surface.meta&&edited!==surface.meta.sai)await jump(surface.page,true);

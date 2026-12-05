@@ -15,18 +15,23 @@ import threading
 import time
 import uuid
 import webbrowser
+from bisect import bisect_right
 from contextlib import closing
+from functools import lru_cache
+from itertools import accumulate
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from document_engine import fitz
+from app_version import PROJECT_URL, VERSION
 from PIL import Image
 from shelf import FolderShelf, choose_folder
 from covers import cover_jpeg
 from pdf_export import export_pdf
 import collections_store
+import epub_layout
 import reader_settings
 from ocr import PageIndex, needs_ocr
 from website_window import WebsiteWindow
@@ -34,6 +39,7 @@ from reading_clock import ReadingClock
 from sai_psd import write_psd, fix_legacy_template
 
 APP = Path(__file__).resolve().parent
+GUIDE_ID = hashlib.sha256((APP / "sample.pdf").read_bytes()).hexdigest()
 if os.name == "nt":
     default_data = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Pageink"
 else:
@@ -47,15 +53,15 @@ LOCK = threading.RLock()
 COOKIE = "pageink_" + secrets.token_hex(5)
 MAX_BOOK = 512 * 1024 * 1024
 FORMATS = {".pdf", ".epub", ".mobi"}
+EPUB_MARKS = {"highlight", "bookmark"}
 # Public web assets only. Group by MIME type so newly added scripts need one entry.
 STATIC = {
     "index.html": "text/html; charset=utf-8",
     "icon.png": "image/png",
-    "study-cover.jpg": "image/jpeg",
-    **dict.fromkeys(("app.css", "shelf.css", "custom.css", "material.css", "reading.css"), "text/css"),
+    **dict.fromkeys(("app.css", "shelf.css", "custom.css", "material.css", "reading.css", "ink-palette.css", "tools-menu.css"), "text/css"),
     **dict.fromkeys((
         "icons.js", "pdf-tools.js", "app.js", "annotations.js", "pages.js", "hand.js", "material.js", "shelf-custom.js", "recognition.js",
-        "reading.js", "window.js", "settings.js", "shelf-ui.js", "selection.js", "settings-search.js", "context-menu.js",
+        "reading.js", "window.js", "settings.js", "shelf-ui.js", "selection.js", "pen-highlight.js", "settings-search.js", "context-menu.js", "ink-palette.js", "ink-stroke.js", "tools-menu.js",
     ), "text/javascript"),
 }
 
@@ -76,25 +82,42 @@ def initialize():
         CREATE TABLE IF NOT EXISTS marks(id TEXT PRIMARY KEY,book TEXT,page INTEGER,body TEXT);
         CREATE INDEX IF NOT EXISTS markbook ON marks(book,page);
         CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT);
+        CREATE TABLE IF NOT EXISTS epub_fonts(book TEXT PRIMARY KEY,size INTEGER NOT NULL);
         """)
     with closing(db()) as con, con:
         collections_store.initialize(con)
         INDEX.initialize(con)
         ReadingClock.initialize(con)
     SHELF.initialize()
+    seed_illustrated_guide()
+
+
+def seed_illustrated_guide():
+    marker = 'bundled_guide:' + GUIDE_ID
     with closing(db()) as con:
-        seeded = con.execute("SELECT 1 FROM settings WHERE key='quick_start_seeded'").fetchone()
-    if not seeded:
-        guide = APP / "sample.pdf"
-        with guide.open("rb") as source:
-            import_book("滋滋笔记大王使用教程.pdf", source, guide.stat().st_size)
-        with closing(db()) as con, con:
-            con.execute("INSERT OR IGNORE INTO settings VALUES('quick_start_seeded','1')")
+        if con.execute("SELECT 1 FROM settings WHERE key=?", (marker,)).fetchone():
+            return
+    guide = APP / "sample.pdf"
+    with guide.open("rb") as source:
+        key = import_book("滋滋笔记大王-1.2.4-图文使用教程.pdf", source, guide.stat().st_size, manual=False)
+    # Retain any annotations on retired samples for users who reopen their original PDF.
+    retired = (
+        "8fdf8bae2aaa8924dc25d6b87d6b857f20f7edb02c9b468d7ab89fa278e765e2",
+        "6c293a50ffdb89aa18d936bf37ac6b301c2ebd2bc908d0bd51b3487b8cc2109f",
+        "1afd2f000812a539ae1c59e1a69d191bdbb7ce6a8147ee7cf3c8a6d2eae7a629",
+    )
+    with closing(db()) as con, con:
+        if not con.execute("INSERT OR IGNORE INTO settings VALUES(?,?)", (marker,key)).rowcount:
+            return
+        con.execute("INSERT OR IGNORE INTO manual_books VALUES(?)", (key,))
+        con.executemany("INSERT INTO shelf_details(book,hidden) SELECT id,1 FROM books WHERE id=? "
+                        "ON CONFLICT(book) DO UPDATE SET hidden=1", ((old,) for old in retired))
 
 
 def book_list():
     with closing(db()) as con:
-        return [dict(r) for r in con.execute("SELECT id,title,ext,pages,page FROM books ORDER BY seen DESC")]
+        return [dict(r) for r in con.execute("SELECT id,title,ext,pages,page FROM books "
+            "LEFT JOIN shelf_details ON book=id WHERE COALESCE(hidden,0)=0 ORDER BY seen DESC")]
 
 
 def import_book(name, source, size, manual=True):
@@ -141,7 +164,6 @@ def import_book(name, source, size, manual=True):
         tmpname.unlink(missing_ok=True)
 
 SHELF = FolderShelf(DATA,db,import_book)
-GUIDE_ID = hashlib.sha256((APP / "sample.pdf").read_bytes()).hexdigest()
 
 def book_info(key):
     with closing(db()) as con:
@@ -150,32 +172,77 @@ def book_info(key):
             raise ValueError("书籍不存在。")
         book = dict(r)
         book["toc"] = json.loads(book["toc"])
-        book["marks"] = [json.loads(x[0]) for x in con.execute("SELECT body FROM marks WHERE book=? ORDER BY page,rowid", (key,))]
+        marks = (json.loads(x[0]) for x in con.execute("SELECT body FROM marks WHERE book=? ORDER BY page,rowid", (key,)))
+        if book["ext"] == ".epub":
+            book["fontSize"] = epub_font(con,key)
+            book["fontSizes"] = epub_layout.SIZES
+            # Keep older annotations in the library while exposing the supported reading tools.
+            book["marks"] = [mark for mark in marks if mark["kind"] in EPUB_MARKS]
+        else:
+            book["marks"] = list(marks)
         return book
 
 
-def open_book(key):
+def book_format(key):
     with closing(db()) as con:
         row = con.execute("SELECT ext FROM books WHERE id=?", (key,)).fetchone()
     if not row:
         raise ValueError("书籍不存在。")
-    doc = fitz.open(BOOKS / (key + row[0]))
+    return row[0]
+
+
+def epub_font(con,key):
+    row = con.execute("SELECT size FROM epub_fonts WHERE book=?", (key,)).fetchone()
+    return row[0] if row else epub_layout.DEFAULT_SIZE
+
+
+def open_book(key, expected_font=None):
+    with closing(db()) as con:
+        row = con.execute("SELECT b.ext,f.size FROM books b LEFT JOIN epub_fonts f ON f.book=b.id WHERE b.id=?", (key,)).fetchone()
+    if not row:
+        raise ValueError("书籍不存在。")
+    size = row["size"] or epub_layout.DEFAULT_SIZE
+    if expected_font is not None and row["ext"] == ".epub" and int(expected_font) != size:
+        raise ValueError("这本书的字号已在其他窗口调整，请重新打开。")
+    doc = fitz.open(BOOKS / (key + row["ext"]))
     if doc.is_reflowable:
-        doc.layout(width=480, height=680, fontsize=14)
+        epub_layout.layout(doc,size)
     return doc
+
+
+@lru_cache(maxsize=8)
+def page_layout(key):
+    # Keep dimensions and chapter offsets, never live MuPDF objects, between HTTP requests.
+    with open_book(key) as doc:
+        ends = ()
+        if Path(doc.name).suffix.lower() == ".epub":
+            ends = tuple(accumulate(doc.chapter_page_count(i) for i in range(doc.chapter_count)))
+        if doc.is_reflowable:
+            count = ends[-1] if ends else len(doc)
+            if not count:
+                return [], ends
+            first = (bisect_right(ends, 0), 0) if ends else 0
+            rect = doc.load_page(first).rect
+            return [(rect.width, rect.height)] * count, ends
+        return [(r.width, r.height) for r in (p.rect for p in doc)], ends
 
 
 def page_data(page):
     # PDF text coordinates precede page rotation. Map individual glyphs into display space.
     w, h = page.rect.width, page.rect.height
+    rotation = page.rotation_matrix if page.rotation else None
     lines = []
     for block in page.get_text("rawdict", flags=fitz.TEXTFLAGS_RAWDICT & ~fitz.TEXT_PRESERVE_IMAGES)["blocks"]:
         for line in block.get("lines", []):
             chars = []
             for span in line["spans"]:
                 for char in span["chars"]:
-                    rect = fitz.Rect(char["bbox"]) * page.rotation_matrix
-                    chars.append([char["c"], *[round(v, 6) for v in (rect.x0/w,rect.y0/h,rect.x1/w,rect.y1/h)]])
+                    bounds = char["bbox"]
+                    if rotation is not None:
+                        bounds = fitz.Rect(bounds) * rotation
+                    x0, y0, x1, y1 = bounds
+                    chars.append([char["c"], round(x0/w, 6), round(y0/h, 6),
+                                  round(x1/w, 6), round(y1/h, 6)])
             if chars:
                 lines.append(chars)
     return {"width":w,"height":h,"lines":lines}
@@ -207,6 +274,8 @@ def latest_edit(key,n):
 
 
 def import_page_image(key,n,stream,size):
+    if book_format(key) == ".epub":
+        raise ValueError("EPUB 不支持外部绘图。")
     if not 0<size<=80*1024*1024:
         raise ValueError("请选择小于 80 MB 的页面图片。")
     with Image.open(io.BytesIO(stream.read(size))) as src:
@@ -297,6 +366,10 @@ class Handler(BaseHTTPRequestHandler):
             prefs=json.loads(reader_settings.read_setting(db, "preferences") or "{}")
             SITES.show(DATA,prefs.get("customSiteUrl",""),body.get("brightness"),body.get("accent",""))
             return self.send_data(True)
+        if route == "/api/open-project":
+            if not webbrowser.open_new_tab(PROJECT_URL):
+                raise ValueError("无法打开默认浏览器，请复制项目地址后访问。")
+            return self.send_data(True)
         if route == "/api/ocr-page":
             return self.send_data({"lines":INDEX.read(body["book"],int(body["page"]))})
         if route == "/api/ocr-job":
@@ -310,6 +383,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_data(choose_folder())
         with LOCK:
             result = self.post_route(route,body)
+        if route == "/api/sai" and isinstance(result, tuple):
+            from sai_view import fit_document
+            result = {"fitted":fit_document(*result)}
         if route in ("/api/rescan","/api/shelf-config"):
             result.update(collections_store.extras(db))
         self.send_data(result)
@@ -321,7 +397,8 @@ class Handler(BaseHTTPRequestHandler):
         if name in STATIC:
             return self.send_data((APP/"web"/name).read_bytes(),STATIC[name])
         if route == "/api/books":
-            return self.send_data({"books": book_list(), "linux": sys.platform.startswith("linux"), **reader_settings.client_settings(db)})
+            return self.send_data({"books": book_list(), "version": VERSION, "projectUrl": PROJECT_URL,
+                                   "linux": sys.platform.startswith("linux"), **reader_settings.client_settings(db)})
         if route == "/api/shelf":
             SHELF.start()
             return self.send_data({**SHELF.snapshot(),**collections_store.extras(db)})
@@ -340,14 +417,21 @@ class Handler(BaseHTTPRequestHandler):
         with LOCK:
             if route == "/api/book":
                 return self.send_data(book_info(key))
+            if route == "/api/page-sizes":
+                return self.send_data(page_layout(key)[0])
+            if route == "/api/sai-state":
+                with closing(db()) as con:
+                    row = con.execute("SELECT ext,pages FROM books WHERE id=?", (key,)).fetchone()
+                n = int(q.get("p",0))
+                if not row or not 0 <= n < row["pages"]:
+                    raise ValueError("书籍或页码无效。")
+                return self.send_data("" if row["ext"] == ".epub" else sai_state(latest_edit(key,n)))
             if route == "/api/cover":
                 if q.get("original")!="1":
                     with closing(db()) as con:
                         override=con.execute("SELECT image FROM custom_covers WHERE book=?",(key,)).fetchone()
                     if override:
                         return self.send_data(override[0],"image/jpeg")
-                if key == GUIDE_ID:
-                    return self.send_data((APP/"web"/"study-cover.jpg").read_bytes(),"image/jpeg")
                 if len(key)!=64 or any(c not in "0123456789abcdef" for c in key):
                     raise ValueError("无效书籍")
                 cache=DATA/"covers"/(key+".jpg")
@@ -359,14 +443,19 @@ class Handler(BaseHTTPRequestHandler):
                         out.write(raw)
                     os.replace(out.name,cache)
                 return self.send_data(cache.read_bytes(),"image/jpeg")
-            with open_book(key) as doc:
-                if route == "/api/page-sizes":
-                    return self.send_data([[r.width,r.height] for r in (p.rect for p in doc)])
+            with open_book(key,q.get("fontSize")) as doc:
                 n = int(q.get("p",0))
-                if not 0 <= n < len(doc):
+                epub = Path(doc.name).suffix.lower() == ".epub"
+                ends = page_layout(key)[1] if epub else ()
+                if not 0 <= n < (ends[-1] if ends else len(doc)):
                     raise ValueError("页码超出范围。")
-                p = doc[n]
-                path = latest_edit(key,n)
+                if ends:
+                    # Absolute page lookup can paginate every chapter of a freshly opened EPUB.
+                    chapter = bisect_right(ends, n)
+                    p = doc.load_page((chapter, n - (ends[chapter-1] if chapter else 0)))
+                else:
+                    p = doc.load_page(n)
+                path = None if epub else latest_edit(key,n)
                 if route == "/api/page":
                     info = page_data(p)
                     if doc.is_pdf:
@@ -375,16 +464,14 @@ class Handler(BaseHTTPRequestHandler):
                             info["lines"]=json.loads(row[0])
                             info["recognized"]=True
                         info["needsOcr"]=row is None and needs_ocr(p,info["lines"])
-                    info["sai"] = sai_state(path)
+                    info["sai"] = sai_state(path) if path else ""
                     return self.send_data(info)
-                if route == "/api/sai-state":
-                    return self.send_data(sai_state(path))
                 if route == "/api/image":
                     if q.get("thumbnail") == "1":
                         scale = 192 / max(p.rect.width,p.rect.height)
                         pix = p.get_pixmap(matrix=fitz.Matrix(scale,scale),alpha=False)
                         return self.send_data(pix.tobytes("png"),"image/png")
-                    if q.get("edited") == "1" and path.exists():
+                    if q.get("edited") == "1" and path and path.exists():
                         with Image.open(path) as layer:
                             buffer = io.BytesIO()
                             layer.convert("RGB").save(buffer,format="PNG")
@@ -431,10 +518,21 @@ class Handler(BaseHTTPRequestHandler):
             return True
         key = b["book"]
         with closing(db()) as con, con:
-            row = con.execute("SELECT pages FROM books WHERE id=?", (key,)).fetchone()
+            row = con.execute("SELECT pages,ext FROM books WHERE id=?", (key,)).fetchone()
             n = int(b.get("page",0))
             if not row or not 0 <= n < row[0]:
                 raise ValueError("书籍或页码无效。")
+            if row["ext"] == ".epub" and "fontSize" in b and b["fontSize"] != epub_font(con,key):
+                raise ValueError("这本书的字号已在其他窗口调整，请重新打开。")
+            if route == "/api/epub-font":
+                new_size = b.get("size")
+                if row["ext"] != ".epub" or new_size not in epub_layout.SIZES:
+                    raise ValueError("请选择有效的 EPUB 字号。")
+                if new_size != epub_font(con,key):
+                    with open_book(key) as doc:
+                        epub_layout.resize(con,key,doc,new_size,n,page_data)
+                    page_layout.cache_clear()
+                return True
             if route == "/api/position":
                 con.execute("UPDATE books SET page=?,seen=? WHERE id=?", (n,time.time(),key))
             elif route == "/api/mark":
@@ -442,12 +540,16 @@ class Handler(BaseHTTPRequestHandler):
                 mid = str(uuid.UUID(mark["id"]))
                 if mark["kind"] not in ("highlight","ink","marker","bookmark","rectangle","ellipse","arrow","underline","strikeout"):
                     raise ValueError("批注类型无效。")
+                if row["ext"] == ".epub" and mark["kind"] not in EPUB_MARKS:
+                    raise ValueError("EPUB 支持文字高亮、键盘笔记和书签。")
                 mark["page"] = n
                 con.execute("INSERT INTO marks VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body WHERE marks.book=excluded.book AND marks.page=excluded.page",
                             (mid,key,n,json.dumps(mark,ensure_ascii=False)))
             elif route == "/api/delete":
                 con.execute("DELETE FROM marks WHERE id=? AND book=?", (b["id"],key))
             elif route == "/api/sai":
+                if row["ext"] == ".epub":
+                    raise ValueError("EPUB 不支持外部绘图。")
                 exe = reader_settings.read_setting(db, "sai")
                 if os.name == "nt" and (not exe or not Path(exe).is_file()):
                     raise ValueError("请先设置 SAI 2 程序路径。")
@@ -458,7 +560,8 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     fix_legacy_template(path)
                 if os.name == "nt":
-                    subprocess.Popen([exe,str(path)],cwd=str(Path(exe).parent))
+                    process = subprocess.Popen([exe,str(path)],cwd=str(Path(exe).parent))
+                    return (exe,path,process) if row["ext"] == ".pdf" else True
                 else:
                     subprocess.Popen(["xdg-open",str(path)])
                 return True

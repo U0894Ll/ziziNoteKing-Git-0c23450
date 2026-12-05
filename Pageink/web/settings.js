@@ -1,11 +1,11 @@
 'use strict';
 
 const preferences = {
-    layout: 'continuous', pdfSpread: false, wheelTurns: true, arrowTurns: true, toolDock: 'right',
+    layout: 'continuous', penSnap: true, tabletMouse: false, pdfSpread: false, wheelTurns: true, arrowTurns: true, toolDock: 'right',
     penEnabled: true, rememberMode: false, startMode: 'read',
     keyboardNotes: true, highlightNotes: true, markerNotes: true, inkNotes: true,
     brightness: 'system', motion: 'system', shelfSize: 'standard', customSeed: '',
-    autoOcr: true, autoSai: true, customSiteUrl: ''
+    autoOcr: true, autoSai: true, customSiteUrl: '', lockX: false, lockY: false
 };
 
 function toggleRow(text, checked, change) {
@@ -31,7 +31,7 @@ function settingsSelect(section, title, options, draft, key) {
     return input;
 }
 
-function settingsNavigation(body) {
+function settingsNavigation(body, epubReader) {
     const grid = el('div', 'settingsGrid');
     const nav = el('nav', 'prefNav');
     const content = el('div', 'prefPanes');
@@ -50,11 +50,13 @@ function settingsNavigation(body) {
         }
     }
     for (const [key, title, glyph] of [
-        ['home', '主页设置', 'library'], ['reading', '翻页方式', 'book'],
-        ['handwriting', '手写', 'pen'], ['notes', '笔记列表', 'note'],
-        ['appearance', '外观与书架', 'palette'], ['ocr', '文字识别', 'search'],
-        ['sai', state.linux?'外部绘图':'SAI 2', 'external'], ['sites', '网站窗口', 'globe']
+        ['home', '主页设置', 'library'], ['reading', '阅读设置', 'book'],
+        ['notes', '笔记列表', 'note'], ['handwriting', '手写', 'pen'],
+        ['appearance', '外观与书架', 'palette'],
+        ['sai', state.linux?'外部绘图':'SAI 2', 'external'], ['sites', '网站窗口', 'globe'],
+        ['about', '关于', 'logo']
     ]) {
+        if (epubReader && ['handwriting', 'sai'].includes(key)) continue;
         const tab = button(title, 'prefItem', () => choose(key));
         tab.insertAdjacentHTML('afterbegin', icon(glyph));
         nav.append(tab);
@@ -95,9 +97,14 @@ function homeSettingsEntry(body, name, glyph, describe, open) {
     return entry;
 }
 
-function readingSettingsPane(section, draft) {
+function readingSettingsPane(section, draft, epubReader) {
+    const paging = el('fieldset', 'pagingSettings');
+    paging.append(el('legend', '', '翻页方式'));
     const choices = el('div', 'layoutChoices');
-    const wheel = toggleRow('单页或双页模式下用滚轮翻页', draft.wheelTurns, on => { draft.wheelTurns = on });
+    choices.setAttribute('role', 'group');
+    choices.setAttribute('aria-label', '阅读布局');
+    const wheel = toggleRow(epubReader ? '单页模式下用滚轮翻页' : '单页或双页模式下用滚轮翻页',
+        draft.wheelTurns, on => { draft.wheelTurns = on });
     const help = el('p', 'muted');
     function showLayout(value) {
         draft.layout = value;
@@ -106,7 +113,7 @@ function readingSettingsPane(section, draft) {
             item.classList.toggle('chosen', selected);
             item.setAttribute('aria-pressed', String(selected));
         }
-        wheel.querySelector('input').disabled = !draft.pdfSpread && value !== 'single';
+        wheel.querySelector('input').disabled = (epubReader || !draft.pdfSpread) && value !== 'single';
         help.textContent = value === 'single'
             ? '关闭滚轮翻页后，可以用滚轮在放大的书页内移动。Ctrl＋滚轮缩放书页。'
             : '滚轮可从一页自然滚到下一页。Ctrl＋滚轮缩放书页。';
@@ -116,14 +123,21 @@ function readingSettingsPane(section, draft) {
         option.dataset.layout = value;
         choices.append(option);
     }
-    section.append(el('label', '', '阅读布局'), choices, wheel,
+    paging.append(el('label', '', '阅读布局'), choices, wheel,
         toggleRow('用左右方向键翻页', draft.arrowTurns, on => { draft.arrowTurns = on }), help);
     showLayout(draft.layout);
-    section.append(toggleRow('PDF 双页并排阅读', draft.pdfSpread, on => { draft.pdfSpread = on; showLayout(draft.layout) }));
-    section.append(el('p', 'muted', '按住空格并拖动可平移书页，松开后返回原工具。单按 Alt 翻到下一页。'));
-    settingsSelect(section, '批注工具条位置', [
+    paging.append(el('p', 'muted', '按住空格并拖动可平移书页，松开后返回原工具。单按 Alt 翻到下一页。'));
+    section.append(paging);
+    if (!epubReader) section.append(toggleRow('PDF 双页并排阅读', draft.pdfSpread, on => { draft.pdfSpread = on; showLayout(draft.layout) }));
+    section.append(toggleRow('数位笔划过文字时自动高亮', draft.penSnap, on => { draft.penSnap=on }));
+    section.append(toggleRow('兼容以鼠标上报的数位板', draft.tabletMouse, on => { draft.tabletMouse=on }));
+    settingsSelect(section, epubReader ? '阅读工具条位置' : '批注工具条位置', [
         ['right', '右侧停靠'], ['left', '左侧停靠'], ['bottom', '底部停靠'], ['float', '底部悬浮（原位置）']
     ], draft, 'toolDock');
+    if (!epubReader) {
+        section.append(toggleRow('阅读扫描 PDF 时自动识别当前页', draft.autoOcr, on => { draft.autoOcr = on }),
+            el('p', 'muted', '识别结果保存在本机。阅读 PDF 时，点顶部「OCR 与搜索」可识别整本书并搜索已识别的文字。'));
+    }
 }
 
 function handwritingSettingsPane(section, draft, drawing) {
@@ -149,9 +163,53 @@ function handwritingSettingsPane(section, draft, drawing) {
     syncToolsMenu();
 }
 
+function aboutSettingsPane(section) {
+    const heading = section.querySelector('h3');
+    heading.tabIndex = -1;
+    heading.dataset.search = ['滋滋笔记大王 ziziNoteKing about 版本 version 开源 许可证 license AGPL 源码 GitHub 项目主页', state.appVersion].join(' ');
+    const identity = el('div', 'aboutIdentity');
+    const logo = el('img');
+    logo.loading = 'lazy';
+    logo.decoding = 'async';
+    logo.src = '/icon.png';
+    logo.alt = '';
+    logo.width = 64;
+    logo.height = 64;
+    const copy = el('div');
+    copy.append(el('strong', '', '滋滋笔记大王'), el('span', '', 'ziziNoteKing'));
+    identity.append(logo, copy);
+    const summary = el('p', 'aboutSummary', '一款本地阅读与批注工具，支持 PDF、EPUB 和 MOBI。阅读时可以高亮文字、记录想法。PDF 还支持手写和导出带批注的文档。');
+    const facts = el('dl', 'aboutDetails');
+    const project = el('dd', 'aboutProject');
+    const link = el('a', 'projectLink', 'GitHub 项目主页');
+    link.href = state.projectUrl;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.insertAdjacentHTML('afterbegin', icon('github'));
+    link.insertAdjacentHTML('beforeend', icon('external'));
+    project.append(link);
+    if (desktopWindow) {
+        // The embedded reader blocks new windows. Let the OS open the same repository.
+        link.onclick = event => {
+            event.preventDefault();
+            post('open-project', {}).catch(error => say(error.message));
+        };
+        const copyAddress = button('复制项目地址', 'pill', async () => {
+            await navigator.clipboard.writeText(link.href);
+            copyAddress.textContent = '已复制';
+        });
+        project.append(copyAddress);
+    }
+    facts.append(el('dt', '', '当前版本'), el('dd', '', state.appVersion || '未提供版本号'),
+        el('dt', '', '开源许可'), el('dd', '', 'GNU AGPL-3.0-only'),
+        el('dt', '', '项目主页'), project);
+    section.append(identity, summary, facts);
+}
+
 function settings(afterSai = false) {
     const body = dialog('设置');
-    const { panes, choose } = settingsNavigation(body);
+    const epubReader = $('#home').hidden && isEpubBook();
+    const { panes, choose } = settingsNavigation(body, epubReader);
     const draft = { ...preferences };
     const drawing = { free: state.free, fingerInk: !!state.fingerInk };
     let theme = state.theme;
@@ -164,27 +222,37 @@ function settings(afterSai = false) {
             ? '不透明度 ' + shelf.wallpaper.opacity + '%' : '选择背景图片并调整不透明度', wallpaperDialog),
         homeSettingsEntry(body, '书架文件夹', 'folder', () => shelf?.folder || '选择要自动扫描的本地文件夹', folderDialog)
     );
-    readingSettingsPane(panes.reading, draft);
-    handwritingSettingsPane(panes.handwriting, draft, drawing);
-    panes.notes.append(el('p', 'muted', '选择要在左侧「笔记」里看到的类型。写过文字的批注归入「键盘笔记」。这些开关只影响列表。'));
-    for (const [name, key] of [['键盘笔记', 'keyboardNotes'], ['文字高亮', 'highlightNotes'],
-        ['自由荧光笔', 'markerNotes'], ['手写痕迹', 'inkNotes']]) addToggle(panes.notes, name, key);
-    appearanceControls(panes.appearance, draft, theme, value => { theme = value });
+    readingSettingsPane(panes.reading, draft, epubReader);
+    const fontBook=epubReader ? state.book : null;
+    const typeSize={fontSize:fontBook?.fontSize};
+    if(fontBook){
+        const sizes=fontBook.fontSizes.map(n=>[String(n), n===14?'14（默认）':String(n)]);
+        settingsSelect(panes.reading,'EPUB 正文字号',sizes,typeSize,'fontSize');
+    }
+    panes.notes.append(el('p', 'muted', '写过文字的高亮归入「键盘笔记」。这些开关只影响左侧笔记列表。'));
+    addToggle(panes.notes, '键盘笔记', 'keyboardNotes');
+    addToggle(panes.notes, '文字高亮', 'highlightNotes');
+    if (!epubReader) {
+        handwritingSettingsPane(panes.handwriting, draft, drawing);
+        addToggle(panes.notes, '自由荧光笔', 'markerNotes');
+        addToggle(panes.notes, '手写痕迹', 'inkNotes');
+    }
+    appearanceControls(panes, draft, theme, value => { theme = value });
     if(desktopWindow){
         const full=button(document.body.classList.contains('nativeFullscreen')?'退出全屏':'进入全屏','pill',toggleReaderFullscreen);
         full.id='fullWindow';panes.appearance.append(full);
     }
-    addToggle(panes.ocr, '阅读扫描 PDF 时自动识别当前页', 'autoOcr');
-    panes.ocr.append(el('p', 'muted', '识别结果保存在本机。阅读 PDF 时，点顶部「OCR 与搜索」可识别整本书并搜索已识别的文字。'));
     const sai = el('input', 'field');
-    sai.id = 'saiPath';
-    sai.placeholder = 'sai2.exe 的完整路径';
-    sai.value = state.sai;
-    const saiLabel = el('label', '', 'SAI 2 程序路径');
-    saiLabel.htmlFor = sai.id;
-    if (!state.linux) panes.sai.append(saiLabel, sai);
-    else panes.sai.append(el('p', 'muted', '使用系统关联的 PSD 编辑器打开书页，可在 Handwriting 图层书写。'));
-    addToggle(panes.sai, state.linux?'切回阅读器时自动刷新笔迹':'切回阅读器时自动刷新 SAI 2 笔迹', 'autoSai');
+    if (!epubReader) {
+        sai.id = 'saiPath';
+        sai.placeholder = 'sai2.exe 的完整路径';
+        sai.value = state.sai;
+        const saiLabel = el('label', '', 'SAI 2 程序路径');
+        saiLabel.htmlFor = sai.id;
+        if (!state.linux) panes.sai.append(saiLabel, sai);
+        else panes.sai.append(el('p', 'muted', '使用系统关联的 PSD 编辑器打开书页，可在 Handwriting 图层书写。'));
+        addToggle(panes.sai, state.linux?'切回阅读器时自动刷新笔迹':'切回阅读器时自动刷新 SAI 2 笔迹', 'autoSai');
+    }
     const site = el('input', 'field');
     site.type = 'url';
     site.id = 'customSiteAddress';
@@ -193,6 +261,7 @@ function settings(afterSai = false) {
     siteLabel.htmlFor = site.id;
     panes.sites.append(siteLabel, site, el('p', 'muted', '顶栏「网站」会打开独立窗口，可在 GitHub 与 自定义网站 之间切换。'));
 
+    aboutSettingsPane(panes.about);
     const resetSearch = addSettingsSearch(body, panes, choose);
 
     async function save() {
@@ -211,7 +280,15 @@ function settings(afterSai = false) {
         if (path && path !== state.sai) payload.sai = path;
         const layoutChanged = preferences.layout !== draft.layout || preferences.pdfSpread !== draft.pdfSpread;
         saveButton.disabled = true;
-        try { await post('settings', payload) } finally { saveButton.disabled = false }
+        const resize=fontBook && Number(typeSize.fontSize)!==fontBook.fontSize;
+        try {
+            await flushBrushSave();
+            await post('settings', payload);
+            if(resize){
+                await pendingMarkWrites;await positionQueue;
+                await post('epub-font',{book:fontBook.id,page:state.page,fontSize:fontBook.fontSize,size:Number(typeSize.fontSize)});
+            }
+        } finally { saveButton.disabled = false }
         Object.assign(preferences, draft);
         Object.assign(state, drawing);
         if (payload.sai) state.sai = path;
@@ -219,22 +296,28 @@ function settings(afterSai = false) {
         applyAppearance();
         applyToolDock();
         syncTools();
+        applyToolsMenu();
         setMode(state.mode);
         updateStatus();
         closeDialog();
         say('设置已保存');
         autoRecognize(activeSurface);
-        if (layoutChanged && state.book && $('#home').hidden) await jump(state.page, true);
+        if (resize && state.book===fontBook) await openBook(fontBook.id);
+        else if (layoutChanged && state.book && $('#home').hidden) await jump(state.page, true);
         if (afterSai && state.sai) await launchSai();
     }
     const actions = el('div', 'actions dialogActions');
     const saveButton = button(afterSai ? '保存并打开 SAI 2' : '保存设置', 'primary', save);
     actions.append(button('取消', 'quiet', closeDialog), saveButton);
     body.append(actions);
-    choose(afterSai ? 'sai' : $('#home').hidden ? 'reading' : 'home');
+    choose(afterSai && panes.sai ? 'sai' : $('#home').hidden ? 'reading' : 'home');
 }
 
 $('#settings').onclick = action(async () => {
     if (!shelf) await reloadShelfExtras();
     settings();
+});
+$('#epubFont').onclick=action(()=>{
+    settings();
+    $('#fontSize').focus();
 });

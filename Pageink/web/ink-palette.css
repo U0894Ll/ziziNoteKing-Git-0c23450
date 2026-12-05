@@ -1,0 +1,29 @@
+#viewport.inkTool:not(.handTool) .drawing .inkLayer{cursor:var(--nib-cursor,default)}
+#inkPalette{position:fixed;inset:auto;margin:0;width:min(284px,calc(100vw - 16px));max-height:calc(100dvh - 16px);overflow:auto;overscroll-behavior:contain;padding:17px 18px;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:22px;box-shadow:0 8px 30px #17131e35;font-size:13px}
+#inkPalette [hidden]{display:none}
+.inkRow{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:13px}
+.inkRow:last-child{margin-bottom:0}
+#inkSwatches,#inkPresets,.inkPresetList,#inkPresetForm{display:flex;align-items:center;gap:6px}
+#inkSwatches{gap:4px}
+.inkColorChip,.inkCustomColor{width:25px;height:25px;border-radius:50%;padding:0;background:var(--preset-color);border:1px solid var(--line)}
+.inkColorChip[aria-pressed=true]{outline:2px solid var(--deep);outline-offset:1px}
+.inkCustomColor{display:grid;place-items:center;position:relative;overflow:hidden;color:var(--deep);background:var(--side);font-size:17px}
+.inkCustomColor:focus-within{outline:2px solid var(--accent)}
+.inkCustomColor input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+#inkWidth{min-width:50px;flex:1;margin:0;accent-color:var(--accent)}
+#inkWidthNumber,#inkPresetName{border:1px solid var(--line);border-radius:8px;background:var(--side);color:var(--ink);padding:4px}
+#inkWidthNumber{width:53px;text-align:center}
+#inkPalette .switchRow{min-height:28px;padding:0;border:0;margin:0}
+#inkPalette .inkPresetSection{border-top:1px solid var(--line);margin-top:13px;padding-top:11px}
+#inkPalette .inkPresetSection>label{display:block;margin-bottom:8px}
+.inkPresetList,#inkPresets{flex-wrap:wrap}
+#inkPresets{display:contents}
+.inkPreset,.inkPresetAdd{font-size:12px;min-height:30px;padding:4px 8px;border:1px solid var(--line);border-radius:10px;background:var(--side);gap:5px}
+.inkPreset{max-width:100%;overflow-wrap:anywhere}
+.inkPreset::before{content:'';border-radius:100%;width:9px;height:9px;background:var(--preset-color);flex:none}
+.inkPreset[aria-pressed=true]{border-color:var(--accent);background:var(--tint)}
+.inkPresetAdd{width:32px;font-size:19px;color:var(--deep)}
+#inkPresetForm{margin-top:8px}
+#inkPresetName{flex:1;min-width:0}
+#inkPresetForm button{color:var(--deep);border-radius:8px;padding:6px}
+@media(prefers-reduced-motion:no-preference){html[data-motion=on] #inkPalette:popover-open{animation:surfaceIn 120ms var(--ease) both}}

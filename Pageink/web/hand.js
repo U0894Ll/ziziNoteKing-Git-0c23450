@@ -37,6 +37,7 @@ function syncModeButtons() {
     shapeButton.querySelector('span').textContent=shapeNames[state.mode] || '图形';
     const mode = spaceHeld ? 'hand' : state.mode;
     viewport.classList.toggle('handTool', mode === 'hand');
+    viewport.classList.toggle('inkTool', mode === 'ink');
     for (const button of $$('#tools [data-mode]')) {
         const chosen = button.dataset.mode === mode;
         button.classList.toggle('active', chosen);
@@ -79,8 +80,8 @@ viewport.addEventListener('pointerdown', event => {
 }, true);
 viewport.addEventListener('pointermove', event => {
     if (event.pointerId !== handDrag?.id) return;
-    viewport.scrollLeft = handDrag.left + handDrag.x - event.clientX;
-    viewport.scrollTop = handDrag.top + handDrag.y - event.clientY;
+    if (!panLocked('x')) viewport.scrollLeft = handDrag.left + handDrag.x - event.clientX;
+    if (!panLocked('y')) viewport.scrollTop = handDrag.top + handDrag.y - event.clientY;
 });
 for (const type of ['pointerup','pointercancel','lostpointercapture']) {
     viewport.addEventListener(type, event => {

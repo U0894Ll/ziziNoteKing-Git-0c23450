@@ -1,4 +1,5 @@
 const symbolPaths = {
+github:'<path d="M8.5 21v-2.8c-2.7.7-3.4-1.1-4-2-.3-.5-.7-.8-1.2-1m12.2 5.8v-3.5c0-1-.3-1.7-.9-2.2 3.4-.4 5.5-2 5.5-5.8 0-1.2-.4-2.4-1.3-3.3.2-.9.2-2.1-.3-3.4-1.3 0-2.6.7-3.6 1.4a12 12 0 0 0-6.1 0C7.7 3.5 6.4 2.8 5 2.8c-.5 1.3-.5 2.5-.2 3.4a4.7 4.7 0 0 0-1.3 3.3c0 3.8 2.2 5.4 5.6 5.8-.5.5-.7 1.1-.7 2"/>',
 shapes:'<rect x="3" y="3" width="11" height="11" rx="1"/><circle cx="15.5" cy="15.5" r="5.5"/>',
 hand:'<path d="M8 13V6a1.5 1.5 0 0 1 3 0v5-7a1.5 1.5 0 0 1 3 0v7-6a1.5 1.5 0 0 1 3 0v7-4a1.5 1.5 0 0 1 3 0v7c0 4-2.6 6.8-6.5 6.8-2.1 0-3.7-.9-5-2.5l-5-6a1.6 1.6 0 0 1 2.3-2.2L8 13z"/>',
 maximize:'<rect x="4.5" y="4.5" width="15" height="15" rx="1"/>',
@@ -20,7 +21,7 @@ bookmark:'<path d="M7 4h10a1 1 0 0 1 1 1v16l-6-4-6 4V5a1 1 0 0 1 1-1z"/>',export
 cursor:'<path d="m5 3 14 10-7 1.5L9 21z"/>',highlight:'<path d="m9 16-3-3 9-10 6 6-10 9-2-2zM6 13l-2 5 2 2 5-2M3 21h8"/>',
 pen:'<path d="m4 20 5-1 12-12-5-5L4 15zM14 5l5 5M4 15l5 4"/>',eraser:'<path d="m3 14 10-11 8 7-9 10H9zM8 9l8 7M12 20h9"/>',
 undo:'<path d="M4 11h10a6 6 0 0 1 0 12" transform="translate(0 -3)"/><path d="m8 4-4 4 4 4"/>',
-external:'<path d="M7 17 18 6M8 6h10v10"/>',left:'<path d="m14 6-6 6 6 6"/>',right:'<path d="m9 6 6 6-6 6"/>',close:'<path d="m6 6 12 12M18 6 6 18"/>',note:'<path d="M4 4h16v11l-5 5H4zM15 20v-5h5M8 9h8M8 12h5"/>',list:'<path d="M4 6h2m3 0h11M4 12h2m3 0h11M4 18h2m3 0h11"/>',check:'<path d="m4 12 5 5L20 6"/>'
+external:'<path d="M7 17 18 6M8 6h10v10"/>',left:'<path d="m14 6-6 6 6 6"/>',right:'<path d="m9 6 6 6-6 6"/>',close:'<path d="m6 6 12 12M18 6 6 18"/>',note:'<path d="M4 4h16v11l-5 5H4zM15 20v-5h5M8 9h8M8 12h5"/>',list:'<path d="M4 6h2m3 0h11M4 12h2m3 0h11M4 18h2m3 0h11"/>',check:'<path d="m4 12 5 5L20 6"/>',lockX:'<path d="M3 12h18M7 8l-4 4 4 4M17 8l4 4-4 4"/>',lockY:'<path d="M12 3v18M8 7l4-4 4 4M8 17l4 4 4-4"/>',lock:'<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>'
 };
 function icon(name){return '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">'+symbolPaths[name]+'</svg>'}
 document.querySelectorAll('[data-icon]').forEach(el=>el.innerHTML=icon(el.dataset.icon));

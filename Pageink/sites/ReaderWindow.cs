@@ -13,6 +13,7 @@ internal sealed class ReaderWindow : Form {
     readonly Uri start;
     readonly string profile;
     readonly WebView2 view = new WebView2();
+    readonly NoteHandwriting handwriting = new NoteHandwriting();
     bool fullscreen;
     Rectangle restore;
     FormWindowState previousState;
@@ -36,6 +37,7 @@ internal sealed class ReaderWindow : Form {
             PublishState();
         };
         Shown += OpenReader;
+        FormClosed += delegate { handwriting.Dispose(); };
     }
 
     bool Local(string value) {
@@ -75,6 +77,10 @@ internal sealed class ReaderWindow : Form {
                 try { command = e.TryGetWebMessageAsString(); } catch (ArgumentException) { return; }
                 switch (command) {
                     case "window-ready": PublishState(); break;
+                    case "note-handwriting":
+                        if (!handwriting.Show(Handle)) web.PostWebMessageAsString("note-handwriting-fallback");
+                        break;
+                    case "note-input-closed": handwriting.Dispose(); break;
                     case "minimize": WindowState = FormWindowState.Minimized; break;
                     case "maximize": ToggleMaximize(); break;
                     case "fullscreen": SetFullscreen(!fullscreen); break;

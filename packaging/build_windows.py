@@ -1,10 +1,12 @@
 """Build the per-user MSI and its double-clickable EXE with Windows SDK components."""
 from hashlib import sha256
 from pathlib import Path, PurePosixPath
+from runpy import run_path
 import argparse
 import subprocess
 import os
 import uuid
+from time import strftime
 import msilib as m
 from msilib import schema, sequence
 
@@ -18,10 +20,16 @@ if not (runtime/'pythonw.exe').is_file() or not (runtime/'pymupdf').is_dir():
     parser.error('Expected a Windows embeddable runtime containing pythonw.exe, PyMuPDF and Pillow')
 work=root/'.build'/'installer'
 work.mkdir(exist_ok=True,parents=True)
-version='1.2.0'
+release=run_path(str(root/'Pageink/app_version.py'))
+version=release['VERSION']
 msi=work/'Pageink.msi'
-product='{9D165413-BAC5-5946-ADD8-CE8B6F2C7AC8}'
 upgrade='{A040CFBE-6AEF-4950-B85C-D224A3ADAF10}'
+build_id=strftime('%Y%m%d%H%M%S')
+# Every build gets its own product code. With the same product code and the same
+# ProductVersion, Windows Installer refuses the install (error 1638). The upgrade
+# code stays fixed, so the new package still finds and removes the old product.
+product='{'+str(uuid.uuid5(uuid.UUID(upgrade), f"product:{version}:{release['PACKAGE_REVISION']}:{build_id}")).upper()+'}'
+print('product code',product,'build',build_id)
 db=m.init_database(str(msi),schema,'Pageink Reader',product,version,'Pageink')
 
 # Windows Installer defaults to a neutral string pool. Declare Simplified Chinese
@@ -96,9 +104,11 @@ def getdir(path):
 appdir=root/'Pageink'
 compiler=Path(os.environ['WINDIR'])/'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 launcher=work/'Pageink.exe'
+assembly_version=work/'AssemblyVersion.cs'
+assembly_version.write_text(f'[assembly: System.Reflection.AssemblyVersion("{version}.0")]\n', encoding='utf-8')
 subprocess.run([str(compiler),'/nologo','/target:winexe','/platform:x64','/codepage:65001',
                 '/reference:System.Windows.Forms.dll','/win32icon:'+str(appdir/'reader.ico'),
-                '/out:'+str(launcher),str(appdir/'launcher.cs')],check=True)
+                '/out:'+str(launcher),str(assembly_version),str(appdir/'launcher.cs')],check=True)
 payload={PurePosixPath('Pageink.exe'):launcher}
 for name in ['start.pyw','sample.pdf','reader.ico','ocr_engine.exe','sites/PageinkReader.exe','sites/PageinkSites.exe',
              'sites/Microsoft.Web.WebView2.Core.dll','sites/Microsoft.Web.WebView2.WinForms.dll','sites/WebView2Loader.dll']:
@@ -118,10 +128,10 @@ for dest,physical in sorted(payload.items()):
     if dest==PurePosixPath('Pageink.exe'):
         add('Shortcut',[('StartPageink','ProgramMenuFolder','ZIZINOTE|'+product_name,component,'[#'+filekey+']',None,product_name,None,'ReaderIcon',0,1,'INSTALLROOT')])
 cab.commit(db);db.Commit();db.Close()
-out=root/'installers'/'ZiziNotes-Setup-1.2.0-x64.exe'
+out=root/'installers'/f'ZiziNotes-Setup-{version}-x64.exe'
 out.parent.mkdir(exist_ok=True)
 compiler=Path(os.environ['WINDIR'])/'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 subprocess.run([str(compiler),'/nologo','/target:winexe','/platform:x64','/codepage:65001','/optimize+',
  '/reference:System.Windows.Forms.dll','/win32icon:'+str(root/'Pageink/reader.ico'),
- '/reference:System.Drawing.dll','/resource:'+str(msi)+',Pageink.msi','/out:'+str(out),str(here/'Setup.cs')],check=True)
+ '/reference:System.Drawing.dll','/resource:'+str(msi)+',Pageink.msi','/out:'+str(out),str(assembly_version),str(here/'Setup.cs')],check=True)
 print(out,out.stat().st_size)

@@ -8,7 +8,7 @@ function noteVisible(mark){
     return preferences[{ink:'inkNotes',marker:'markerNotes',highlight:'highlightNotes'}[mark.kind]];
 }
 function syncTools(){
-    $('#tools [data-mode=ink]').hidden=!preferences.penEnabled;
+    $('#tools [data-mode=ink]').hidden=isEpubBook()||!preferences.penEnabled;
     if(!preferences.penEnabled&&state.mode==='ink')setMode('read');
 }
 async function chooseMode(mode){
@@ -17,9 +17,19 @@ async function chooseMode(mode){
     await post('settings',{lastMode:tool});
 }
 function enterReader(book){
+    pageCache=createPageCache();
     document.body.dataset.view='reader';$('#library').removeAttribute('aria-current');
     ++homeEpoch;clearTimeout(pollTimer);$('#home').hidden=true;$('#layout').hidden=false;$('#library').hidden=false;
     const pdf=book.ext==='.pdf';
+    const epub=isEpubBook(book);
+    $('#epubFont').hidden=!epub;
+    $('#sai').hidden=epub;
+    $('#sai').previousElementSibling.hidden=epub;
+    $('[data-mode=erase]').hidden=epub;
+    const highlighter=$('[data-mode=highlight]');
+    highlighter.title=epub?'选中文字后高亮':'文字高亮或自由荧光笔';
+    highlighter.querySelector('span').textContent=epub?'文字高亮':'荧光笔';
+    $('#penSettings').title=epub?'文字高亮颜色':'笔刷和颜色';
     $('[data-tab=thumbs]').hidden=!pdf;
     $('#shapeTool').hidden=!pdf;
     if(!pdf && state.tab==='thumbs')state.tab='toc';
@@ -75,7 +85,7 @@ async function refreshHome(epoch=homeEpoch){
     }
 }
 async function library(){
-    resetThumbnails();clearPages();clearSelection();closeDialog();++state.version;draft=null;state.meta=null;await pendingMarkWrites;
+    resetThumbnails();clearPages();pageCache=null;clearSelection();closeDialog();++state.version;draft=null;state.meta=null;await pendingMarkWrites;
     $('#layout').hidden=true;$('#home').hidden=false;$('#library').hidden=false;
     document.body.dataset.view='shelf';$('#library').setAttribute('aria-current','page');
     document.title='我的书架 · 滋滋笔记大王';const epoch=++homeEpoch;await refreshHome(epoch);
@@ -96,7 +106,7 @@ function folderDialog(finish){
     }));b.append(actions);
 }
 $('#sai').onclick=action(async()=>{
-    if(!state.meta)return;
+    if(!state.meta||isEpubBook())return;
     const b=dialog((state.linux?'外部绘图':'SAI 2')+' · 第 '+(state.page+1)+' 页');const actions=el('div','options');
     actions.append(button(state.linux?'用系统 PSD 编辑器打开':'在 SAI 2 中编辑','primary',async()=>{closeDialog();await launchSai()}));
     const file=el('input');file.type='file';file.accept='image/png,image/jpeg';file.hidden=true;
@@ -129,10 +139,10 @@ $('#pdfExport').onclick=action(downloadPDF);
 window.addEventListener('focus',action(async()=>{if(!$('#home').hidden)await refreshHome()}));
 async function start(){
     if(innerWidth<=720)showSide(false);
-    const r=await request('/api/books');state.linux=!!r.linux;
+    const r=await request('/api/books');state.linux=!!r.linux;state.appVersion=r.version;state.projectUrl=r.projectUrl;
     if(state.linux){$('#sai span').textContent='绘图';$('#sai').title='使用系统绘图程序编辑本页'}
     state.sai=r.sai;loadPrefs(r.brushes);setTheme(r.theme);
-    Object.assign(preferences,JSON.parse(r.preferences||'{}'));applyAppearance();applyToolDock();lastMode=r.lastMode||'read';
+    Object.assign(preferences,JSON.parse(r.preferences||'{}'));applyAppearance();applyToolDock();applyToolsMenu();lastMode=r.lastMode||'read';
     await library();startClock();await request('/api/ping');setInterval(()=>request('/api/ping').catch(()=>{}),20000);
 }
 action(start)();

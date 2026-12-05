@@ -45,19 +45,20 @@ async function recoverMarks(edit) {
     for (const surface of mountedPages.values()) renderMarks(surface);
 }
 
-function saveMark(mark, { remove = false, recordUndo = true } = {}) {
+function saveMark(mark, { remove = false, recordUndo = true, inkPreview } = {}) {
     const book = state.book;
     const edit = { book, mark, remove, recordUndo };
     edit.previous = applyMarkEdit(book.marks, edit);
     if (remove && !edit.previous) return Promise.resolve();
     rememberEdit(edit.previous, edit);
     updateStatus();
-    renderMarks(mountedPages.get(mark.page));
+    const surface = mountedPages.get(mark.page);
+    if (!inkPreview || inkPreview.parentNode !== surface?.ink) renderMarks(surface);
     queuedEdits.push(edit);
 
     const write = pendingMarkWrites.then(async () => {
         try {
-            await post(remove ? 'delete' : 'mark', { book: book.id, page: mark.page, id: mark.id, mark });
+            await post(remove ? 'delete' : 'mark', { book: book.id, fontSize:book.fontSize, page: mark.page, id: mark.id, mark });
         } catch (error) {
             await recoverMarks(edit);
             throw error;
@@ -70,8 +71,8 @@ function saveMark(mark, { remove = false, recordUndo = true } = {}) {
     return write;
 }
 
-function addMark(properties) {
-    return saveMark({ id: crypto.randomUUID(), page: state.page, note: '', ...properties });
+function addMark(properties, inkPreview) {
+    return saveMark({ id: crypto.randomUUID(), page: state.page, note: '', ...properties }, { inkPreview });
 }
 
 async function undo() {
@@ -101,6 +102,21 @@ function noteDialog(id) {
     input.placeholder = '写下你的想法…';
     input.setAttribute('aria-label', '文字笔记');
     input.value = mark.note || '';
+    let requestedPanel = false;
+    input.addEventListener('pointerup', event => {
+        const pen = event.pointerType === 'pen' || (event.pointerType === 'mouse' && preferences.tabletMouse);
+        if (!event.isTrusted || event.button !== 0 || !pen || state.linux) return;
+        input.focus({preventScroll:true});
+        if (desktopWindow) {
+            requestedPanel = true;
+            desktopWindow.postMessage('note-handwriting');
+        } else {
+            navigator.virtualKeyboard?.show();
+        }
+    });
+    $('#dialog').addEventListener('close', () => {
+        if (requestedPanel) desktopWindow.postMessage('note-input-closed');
+    }, {once:true});
     const save = async () => {
         await saveMark({ ...mark, note: input.value });
         closeDialog();
@@ -112,7 +128,7 @@ function noteDialog(id) {
         closeDialog();
     }), button('保存笔记', 'primary', save));
     input.onkeydown = event => {
-        if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+        if (!event.isComposing && event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
             event.preventDefault();
             action(save)();
         }

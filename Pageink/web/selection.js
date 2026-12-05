@@ -3,6 +3,14 @@
 function rangeOnPage(range, surface) {
     const layer = surface.text;
     if (!surface.meta || !range.intersectsNode(layer)) return null;
+    // Chromium sometimes places a drag endpoint on the glyph span, before/after its text node.
+    const startGlyph=range.startContainer, endGlyph=range.endContainer;
+    if(startGlyph.parentElement===layer || endGlyph.parentElement===layer){
+        const startOffset=range.startOffset, endOffset=range.endOffset;
+        range=range.cloneRange();
+        if(startGlyph.parentElement===layer)range.setStart(startGlyph.firstChild,startOffset?startGlyph.textContent.length:0);
+        if(endGlyph.parentElement===layer)range.setEnd(endGlyph.firstChild,endOffset?endGlyph.textContent.length:0);
+    }
     const directSpan = node => node.parentElement?.closest('.textLayer > span');
     const first = directSpan(range.startContainer);
     const last = directSpan(range.endContainer);
@@ -78,6 +86,8 @@ function clearSelection() {
 }
 async function commitHighlight(data = selection, writeNote = false, kind = 'highlight') {
     if (!data?.rects) return;
+    const epub = isEpubBook();
+    if (epub && kind !== 'highlight') return;
     clearSelection();
     const mark = { id: crypto.randomUUID(), page: state.page, note: '', kind, color: kind==='highlight'?brush.highlight.color:brush.ink.color, ...data };
     await saveMark(mark);

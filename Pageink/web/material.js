@@ -29,17 +29,17 @@ function applyAppearance(){
 }
 darkMedia.addEventListener('change',applyAppearance);reduceMedia.addEventListener('change',applyAppearance);
 
-function appearanceControls(section,prefs,theme,setPreset){
-    function segmented(label,key,items){
+function appearanceControls({home,appearance},prefs,theme,setPreset){
+    function segmented(section,label,key,items){
         const group=el('div','appearanceGroup');group.append(el('label','',label));
         const row=el('div','segmentRow');row.setAttribute('role','group');row.setAttribute('aria-label',label);
         function sync(){for(const child of row.children){const on=child.dataset.value===prefs[key];child.classList.toggle('chosen',on);child.setAttribute('aria-pressed',String(on))}}
         for(const [value,name] of items){const option=button(name,'segment',()=>{prefs[key]=value;sync()});option.dataset.value=value;row.append(option)}
         sync();group.append(row);section.append(group);
     }
-    segmented('显示模式','brightness',[['system','跟随系统'],['light','浅色'],['dark','深色']]);
+    segmented(appearance,'显示模式','brightness',[['system','跟随系统'],['light','浅色'],['dark','深色']]);
     const group=el('div','appearanceGroup'),palette=el('div','themePalette');
-    group.append(el('label','','主题色'),palette);section.append(group);
+    group.append(el('label','','主题色'),palette);home.append(group);
     let selected=theme;
     function sync(){for(const b of palette.querySelectorAll('button')){const on=!prefs.customSeed&&selected===b.dataset.preset;b.classList.toggle('chosen',on);b.setAttribute('aria-pressed',String(on))}}
     const picker=el('input');picker.type='color';picker.value=prefs.customSeed||seeds[selected]||seeds.iris;picker.setAttribute('aria-label','自定义主题色');
@@ -49,8 +49,8 @@ function appearanceControls(section,prefs,theme,setPreset){
     }
     const custom=el('label','customSeed');custom.append(picker,document.createTextNode('自选颜色'));palette.append(custom);
     picker.oninput=()=>{prefs.customSeed=picker.value;sync()};sync();
-    segmented('书架封面大小','shelfSize',[['compact','小'],['standard','标准'],['large','大']]);
-    segmented('过渡动画','motion',[['system','跟随系统'],['on','开启'],['off','关闭']]);
+    segmented(home,'书架封面大小','shelfSize',[['compact','小'],['standard','标准'],['large','大']]);
+    segmented(home,'过渡动画开关','motion',[['system','跟随系统'],['on','开启'],['off','关闭']]);
 }
 
 // Ignore paper-white margins and rank a small number of color bins by coverage and chroma.
