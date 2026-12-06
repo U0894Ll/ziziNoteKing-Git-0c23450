@@ -52,10 +52,18 @@ function fitText(surface) {
 function buildText(surface) {
     const fragment = document.createDocumentFragment();
     for (const [lineIndex, line] of surface.meta.lines.entries()) {
+        let followsRef = false;
         for (const [column, glyph] of line.entries()) {
             const [char, x, y, right, bottom] = glyph;
             if (right <= x || bottom <= y) continue;
+            // The raster page already shows the number; its transparent link handles input.
+            const cx = (x + right) / 2, cy = (y + bottom) / 2;
+            if (surface.meta.noteRefs?.some(({rect:[l,t,r,b]}) => cx>=l && cx<=r && cy>=t && cy<=b)) {
+                followsRef = true;
+                continue;
+            }
             const span = el('span', '', char);
+            if (followsRef) { span.dataset.afterRef = ''; followsRef = false; }
             Object.assign(span.dataset, { line: lineIndex, col: column, w: right - x, h: bottom - y });
             span.style.left = x * 100 + '%';
             span.style.top = y * 100 + '%';

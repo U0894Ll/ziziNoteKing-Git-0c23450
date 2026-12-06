@@ -76,7 +76,7 @@ function bindPenHighlight(surface){
     let indexedText=null, rows=[];
     function enabled(event){
         const stylus=event.pointerType==='pen' || (event.pointerType==='mouse' && preferences.tabletMouse);
-        return stylus && state.mode==='highlight' && preferences.penSnap && !handActive() && surface.meta?.lines.some(row=>row.length);
+        return stylus && !event.target.closest?.('.epubRef') && state.mode==='highlight' && preferences.penSnap && !handActive() && surface.meta?.lines.some(row=>row.length);
     }
     function update(event){
         if(!stroke.moved && Math.hypot(event.clientX-stroke.startX,event.clientY-stroke.startY)>5){

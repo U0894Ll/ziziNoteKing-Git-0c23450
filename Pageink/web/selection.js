@@ -25,8 +25,8 @@ function rangeOnPage(range, surface) {
         const start = range.startContainer === span.firstChild ? range.startOffset : 0;
         const end = range.endContainer === span.firstChild ? range.endOffset : text.length;
         if (end <= start) continue;
-        if (previousLine !== line) {
-            if (previousLine !== -1) parts.push('\n');
+        if (previousLine !== line || span.hasAttribute('data-after-ref')) {
+            if (previousLine !== -1 && previousLine !== line) parts.push('\n');
             rects.push([x, y, right, bottom]);
             previousLine = line;
         } else {

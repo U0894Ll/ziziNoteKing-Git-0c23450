@@ -51,9 +51,10 @@ function unmount(surface){
     if(activeSurface===surface)activeSurface=null;
 }
 function clearPages(keepAlt=false){
+    footnoteBubble.hidePopover();
     inkPanel.hidePopover();
     resetHandInput(keepAlt);
-    cancelAnimationFrame(zoomFrame);zoomFrame=0;requestedZoom=null;pinch=null;
+    resetZoomGesture();
     cancelAnimationFrame(scrollFrame);cancelAnimationFrame(sizeFrame);clearTimeout(qualityTimer);
     scrollFrame=0;scrollTarget=null;heldPointer=null;
     for(const s of mountedPages.values())unmount(s);
@@ -119,7 +120,7 @@ function mountPage(node){
         if(s.controller.signal.aborted)return;
         s.meta=meta;img.alt='第 '+(n+1)+' 页';ink.setAttribute('viewBox','0 0 '+meta.width+' '+meta.height);
         if(s===activeSurface)state.meta=meta;
-        buildText(s);fitText(s);paintMode(s);autoRecognize(s);
+        buildText(s);buildFootnoteButtons(s);fitText(s);paintMode(s);autoRecognize(s);
     })().catch(e=>{
         if(s.controller.signal.aborted)return;
         say(e.message);const retry=button('重新载入第 '+(n+1)+' 页','pill',async()=>{const active=activeSurface===s;unmount(s);const fresh=mountPage(slotForPage(n));if(active)markActive(fresh);await fresh.ready});node.append(retry);
@@ -296,8 +297,12 @@ async function jump(index,force=false,altRequest=null){
     requestAnimationFrame(()=>{if(token===state.version)scrollTarget=null});
     await s.ready;if(token===state.version)await storePosition();
 }
+function resetZoomGesture(){
+    cancelAnimationFrame(zoomFrame);
+    zoomFrame=0;requestedZoom=null;pinch=null;
+}
 function changeZoom(value,clientX,clientY){
-    if(!pageFlow&&!slots.length)return;
+    if(preferences.lockZoom || (!pageFlow&&!slots.length))return;
     const next=Math.max(.5,Math.min(3,value));
     if(next===state.zoom)return;
     const v=viewport.getBoundingClientRect();
@@ -314,6 +319,7 @@ function changeZoom(value,clientX,clientY){
     scheduleWindow();scheduleQuality();
 }
 function queueZoom(value,x,y){
+    if(preferences.lockZoom)return;
     requestedZoom={value:Math.max(.5,Math.min(3,value)),x,y};
     if(zoomFrame)return;
     zoomFrame=requestAnimationFrame(()=>{

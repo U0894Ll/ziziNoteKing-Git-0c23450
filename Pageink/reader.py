@@ -32,6 +32,7 @@ from covers import cover_jpeg
 from pdf_export import export_pdf
 import collections_store
 import epub_layout
+import epub_notes
 import reader_settings
 from ocr import PageIndex, needs_ocr
 from website_window import WebsiteWindow
@@ -58,10 +59,10 @@ EPUB_MARKS = {"highlight", "bookmark"}
 STATIC = {
     "index.html": "text/html; charset=utf-8",
     "icon.png": "image/png",
-    **dict.fromkeys(("app.css", "shelf.css", "custom.css", "material.css", "reading.css", "ink-palette.css", "tools-menu.css"), "text/css"),
+    **dict.fromkeys(("app.css", "shelf.css", "custom.css", "material.css", "reading.css", "ink-palette.css", "tools-menu.css", "epub-notes.css"), "text/css"),
     **dict.fromkeys((
         "icons.js", "pdf-tools.js", "app.js", "annotations.js", "pages.js", "hand.js", "material.js", "shelf-custom.js", "recognition.js",
-        "reading.js", "window.js", "settings.js", "shelf-ui.js", "selection.js", "pen-highlight.js", "settings-search.js", "context-menu.js", "ink-palette.js", "ink-stroke.js", "tools-menu.js",
+        "reading.js", "window.js", "settings.js", "shelf-ui.js", "selection.js", "pen-highlight.js", "settings-search.js", "context-menu.js", "ink-palette.js", "ink-stroke.js", "tools-menu.js", "epub-notes.js",
     ), "text/javascript"),
 }
 
@@ -458,6 +459,8 @@ class Handler(BaseHTTPRequestHandler):
                 path = None if epub else latest_edit(key,n)
                 if route == "/api/page":
                     info = page_data(p)
+                    if epub:
+                        info["noteRefs"] = epub_notes.page_refs(doc,p,chapter,ends)
                     if doc.is_pdf:
                         row=INDEX.cached(key,n)
                         if row is not None and row[0] is not None:

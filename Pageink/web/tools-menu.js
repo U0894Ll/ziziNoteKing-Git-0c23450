@@ -6,7 +6,8 @@ const toolsMoreButton = $('#toolsMore');
 const toolsMenu = $('#toolsMenu');
 const menuItems = [
     { key: 'lockX', label: '锁定左右', hint: '禁止左右滑动书页', icon: 'lockX', on: '已锁定左右滑动', off: '已解除左右锁定' },
-    { key: 'lockY', label: '锁定上下', hint: '禁止上下滑动书页', icon: 'lockY', on: '已锁定上下滑动', off: '已解除上下锁定' }
+    { key: 'lockY', label: '锁定上下', hint: '禁止上下滑动书页', icon: 'lockY', on: '已锁定上下滑动', off: '已解除上下锁定' },
+    { key: 'lockZoom', label: '锁定大小', hint: '固定当前书页缩放比例', icon: 'lockZoom', on: '已锁定书页大小', off: '已解除大小锁定' }
 ];
 let menuWrite = Promise.resolve();
 
@@ -34,6 +35,9 @@ function panLocked(axis) {
 function applyToolsMenu() {
     viewport.toggleAttribute('data-lock-x', panLocked('x'));
     viewport.toggleAttribute('data-lock-y', panLocked('y'));
+    for (const control of [$('#zoomOut'), $('#zoom'), $('#zoomIn')]) {
+        control.disabled = !!preferences.lockZoom;
+    }
     for (const tile of toolsMenu.querySelectorAll('[data-menu-key]')) {
         tile.setAttribute('aria-pressed', String(!!preferences[tile.dataset.menuKey]));
     }
@@ -46,7 +50,12 @@ function saveToolsMenu() {
 }
 
 function toggleMenuItem(item) {
-    preferences[item.key] = !preferences[item.key];
+    if (item.key === 'lockZoom') {
+        resetZoomGesture();
+        preferences.lockZoom = preferences.lockZoom ? null : state.zoom;
+    } else {
+        preferences[item.key] = !preferences[item.key];
+    }
     applyToolsMenu();
     saveToolsMenu();
     say(preferences[item.key] ? item.on : item.off);

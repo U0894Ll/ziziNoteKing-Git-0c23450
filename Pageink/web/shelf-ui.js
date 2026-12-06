@@ -142,7 +142,9 @@ async function start(){
     const r=await request('/api/books');state.linux=!!r.linux;state.appVersion=r.version;state.projectUrl=r.projectUrl;
     if(state.linux){$('#sai span').textContent='绘图';$('#sai').title='使用系统绘图程序编辑本页'}
     state.sai=r.sai;loadPrefs(r.brushes);setTheme(r.theme);
-    Object.assign(preferences,JSON.parse(r.preferences||'{}'));applyAppearance();applyToolDock();applyToolsMenu();lastMode=r.lastMode||'read';
+    Object.assign(preferences,JSON.parse(r.preferences||'{}'));
+    if (preferences.lockZoom) state.zoom = preferences.lockZoom;
+    applyAppearance();applyToolDock();applyToolsMenu();lastMode=r.lastMode||'read';
     await library();startClock();await request('/api/ping');setInterval(()=>request('/api/ping').catch(()=>{}),20000);
 }
 action(start)();

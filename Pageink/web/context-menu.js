@@ -107,7 +107,7 @@ function readerActions(target, event) {
         [bookmark ? '移除本页书签' : '添加本页书签', () => toggleBookmark(page)],
         ['上一页', () => jump(page - 1), page > 0],
         ['下一页', () => jump(page + 1), page + 1 < book.pages],
-        ['恢复书页缩放', () => changeZoom(1), state.zoom !== 1]
+        ['恢复书页缩放', () => changeZoom(1), !preferences.lockZoom && state.zoom !== 1]
     ];
     if (book.ext === '.pdf') items.push(['OCR 与搜索', async () => {
         if (state.page !== page) await jump(page);

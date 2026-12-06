@@ -6,8 +6,8 @@
 #toolsMore.locked::after{content:"";position:absolute;right:4px;top:4px;width:7px;height:7px;border:1px solid var(--surface);border-radius:50%;background:var(--accent)}
 #toolsMenu{position:fixed;inset:auto;margin:0;width:min(308px,calc(100vw - 16px));max-height:calc(100dvh - 16px);overflow:auto;overscroll-behavior:contain;padding:20px;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:26px;box-shadow:0 8px 30px #17131e35;font-size:13px}
 .toolsMenuTitle{margin:0 0 14px;font-size:15px;font-weight:650}
-.toolsMenuGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
-.lockTile{position:relative;flex-direction:column;gap:9px;padding:16px 8px 14px;border:1px solid var(--line);border-radius:20px;background:var(--side);font-size:13px}
+.toolsMenuGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(72px,100%),1fr));gap:8px}
+.lockTile{position:relative;flex-direction:column;gap:9px;padding:14px 4px 12px;border:1px solid var(--line);border-radius:20px;background:var(--side);font-size:13px}
 .lockIcon{display:grid;place-items:center;width:52px;height:52px;border-radius:50%;border:1px solid var(--line);background:var(--surface)}
 .lockIcon svg{width:24px;height:24px}
 .lockLabel{font-weight:600}

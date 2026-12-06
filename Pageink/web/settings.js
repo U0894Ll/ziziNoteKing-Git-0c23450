@@ -5,7 +5,9 @@ const preferences = {
     penEnabled: true, rememberMode: false, startMode: 'read',
     keyboardNotes: true, highlightNotes: true, markerNotes: true, inkNotes: true,
     brightness: 'system', motion: 'system', shelfSize: 'standard', customSeed: '',
-    autoOcr: true, autoSai: true, customSiteUrl: '', lockX: false, lockY: false
+    autoOcr: true, autoSai: true, customSiteUrl: '', lockX: false, lockY: false,
+    epubNoteAction: 'popup',
+    lockZoom: null // A locked zoom stores the scale to restore on the next launch.
 };
 
 function toggleRow(text, checked, change) {
@@ -223,6 +225,9 @@ function settings(afterSai = false) {
         homeSettingsEntry(body, '书架文件夹', 'folder', () => shelf?.folder || '选择要自动扫描的本地文件夹', folderDialog)
     );
     readingSettingsPane(panes.reading, draft, epubReader);
+    if (!$('#home').hidden || epubReader) {
+        settingsSelect(panes.reading,'EPUB 注释索引',[['popup','弹出注释条'],['jump','跳转到注释原文']],draft,'epubNoteAction');
+    }
     const fontBook=epubReader ? state.book : null;
     const typeSize={fontSize:fontBook?.fontSize};
     if(fontBook){

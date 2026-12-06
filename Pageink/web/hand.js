@@ -97,7 +97,13 @@ function readerShortcutAllowed(event) {
 
 window.addEventListener('keydown', event => {
     if (event.key !== 'Alt') altArmed = false;
-    if (!readerShortcutAllowed(event) || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (!readerShortcutAllowed(event) || event.ctrlKey || event.metaKey) return;
+    if (event.key?.toLowerCase() === 'b' && !event.altKey) {
+        event.preventDefault();
+        if (!event.repeat && state.mode !== 'read') action(()=>chooseMode('read'))();
+        return;
+    }
+    if (event.shiftKey) return;
     if (event.key === 'Alt' && !event.getModifierState('AltGraph')) {
         if (!event.repeat) altArmed = !spaceHeld && !draft && !handDrag;
         event.preventDefault();
