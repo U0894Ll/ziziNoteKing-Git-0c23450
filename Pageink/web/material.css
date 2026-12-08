@@ -129,3 +129,6 @@ html[data-motion=off] *,html[data-motion=off] *::before,html[data-motion=off] *:
 .contextMenu{position:fixed;inset:auto;margin:0;padding:5px;box-sizing:border-box;min-width:min(160px,90vw);max-width:calc(100vw - 8px);max-height:calc(100vh - 8px);overflow:auto;border:1px solid var(--line);border-radius:15px;background:var(--surface);color:var(--ink);box-shadow:0 4px 20px #16121e38}
 .contextItem{display:block;text-align:left;width:100%;min-height:34px;padding:6px 13px;border-radius:10px;white-space:nowrap}
 .contextItem:disabled{opacity:.45}
+
+.bookTile .bookMetaRow{display:flex;align-items:baseline;justify-content:space-between;gap:4px;margin-top:auto;padding-right:5px}
+.bookProgress{font-variant-numeric:tabular-nums;font-weight:600;color:var(--deep)}

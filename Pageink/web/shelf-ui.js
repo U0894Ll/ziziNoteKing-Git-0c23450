@@ -51,7 +51,7 @@ function drawShelf(){
     $('#folderStatus').textContent=shelf.folder?(shelf.scanning?'正在扫描书架文件夹…':shelf.status||'等待扫描')+(shelf.errors.length?' · '+shelf.errors.length+' 个文件未更新':''):'';
     $('#rescan').hidden=!shelf.folder;$('#rescan').disabled=shelf.scanning;
     const search=$('#bookSearch').value.trim().toLocaleLowerCase();
-    const signature=JSON.stringify([books,groups,shelf.covers,format,search]);
+    const signature=JSON.stringify([books,groups,shelf.covers,format,search,preferences.splitEpubNotes]);
     if(signature===lastShelfKey)return;lastShelfKey=signature;
     const featured=books[0];$('#featured').hidden=!featured;
     if(featured){
@@ -69,7 +69,15 @@ function drawShelf(){
         const card=button('','bookTile',()=>openBook(book.id));
         const jacket=el('div','bookJacket');const image=el('img');
         image.loading='lazy';image.alt=book.title+'封面';image.onerror=()=>jacket.replaceChildren(el('span','coverAlt',book.title));image.src=coverURL(book.id);
-        jacket.append(image);card.append(jacket,el('strong','',book.title),el('small','',book.ext.slice(1).toUpperCase()+'  ·  '+book.pages+' 页'));grid.append(groupableBook(card,book));
+        const meta=el('small','bookMetaRow');
+        let percent=book.progress;
+        if (book.ext==='.epub' && !preferences.splitEpubNotes && (book.page>0 || percent>0)) {
+            percent=Math.floor(100*(book.page+1)/book.pages);
+        }
+        const progress=el('span','bookProgress',percent==null?'注释中':percent+'%');
+        progress.setAttribute('aria-label','阅读进度 '+progress.textContent);
+        meta.append(el('span','',book.ext.slice(1).toUpperCase()+'  ·  '+book.pages+' 页'),progress);
+        jacket.append(image);card.append(jacket,el('strong','',book.title),meta);grid.append(groupableBook(card,book));
     }
     $('#shelfEmpty').hidden=!!grid.childElementCount;
 }
@@ -85,7 +93,7 @@ async function refreshHome(epoch=homeEpoch){
     }
 }
 async function library(){
-    resetThumbnails();clearPages();pageCache=null;clearSelection();closeDialog();++state.version;draft=null;state.meta=null;await pendingMarkWrites;
+    resetThumbnails();clearPages();pageCache=null;clearSelection();closeDialog();++state.version;draft=null;state.meta=null;await Promise.all([pendingMarkWrites,positionQueue]);
     $('#layout').hidden=true;$('#home').hidden=false;$('#library').hidden=false;
     document.body.dataset.view='shelf';$('#library').setAttribute('aria-current','page');
     document.title='我的书架 · 滋滋笔记大王';const epoch=++homeEpoch;await refreshHome(epoch);

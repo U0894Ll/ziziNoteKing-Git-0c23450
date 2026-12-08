@@ -89,11 +89,26 @@ $$('[data-mode]').forEach(b=>b.onclick=action(event=>{
     if(event.detail) viewport.focus({preventScroll:true});
     return chooseMode(b.dataset.mode);
 }));
+function displayedBodyPages(book){
+    return (preferences.splitEpubNotes && book.bodyPages) || book.pages;
+}
 function updateStatus(){
     const book=state.book;if(!book)return;
     activeChapter=-1;book.toc.forEach((c,i)=>{if(c[2]<=state.page+1)activeChapter=i});
     $('#chapterName').textContent=activeChapter>=0?book.toc[activeChapter][1]:book.title;
-    $('#pageNo').value=state.page+1;$('#total').textContent='/ '+book.pages;$('#progress').max=book.pages;$('#progress').value=state.page+1;
+    const body = displayedBodyPages(book);
+    const inNotes = state.page >= body;
+    const section = body === book.pages ? '' : inNotes ? ' 注释' : ' 正文';
+    const absolute = state.page + 1;
+    $('#pageNo').value = inNotes ? absolute - body : absolute;
+    $('#pageNo').setAttribute('aria-label', inNotes ? '跳转到书末注释页码' : '跳转到页码');
+    $('#total').textContent = '/ ' + (inNotes ? book.pages - body : body) + section;
+    const location = '全书第 ' + absolute + ' / ' + book.pages + ' 页';
+    $('#total').title = location;
+    $('#progress').max = book.pages;
+    $('#progress').value = absolute;
+    $('#progress').setAttribute('aria-valuetext', location);
+    $('#progress').title = location;
     $('#prev').disabled=turnTarget(-1)<0;$('#next').disabled=turnTarget(1)>=book.pages;
     $('#bookmark').classList.toggle('on',thisPage().some(m=>m.kind==='bookmark'));$('#undo').disabled=!state.history.length;
     $$('.tabs button').forEach(b=>b.classList.toggle('active',state.tab===b.dataset.tab));renderList();
@@ -283,7 +298,13 @@ ink.onlostpointercapture=ink.onpointercancel=e=>{touches.delete(e.pointerId);if(
 }
 let lastPenContact=-Infinity;
 $('#zoomIn').onclick=()=>changeZoom(state.zoom+.15);$('#zoomOut').onclick=()=>changeZoom(state.zoom-.15);$('#zoom').onclick=()=>changeZoom(1);
-$('#prev').onclick=action(()=>jump(turnTarget(-1)));$('#next').onclick=action(()=>jump(turnTarget(1)));$('#pageNo').onchange=action(e=>jump(Number(e.target.value)-1));$('#progress').onchange=action(e=>jump(Number(e.target.value)-1));
+$('#prev').onclick=action(()=>jump(turnTarget(-1)));$('#next').onclick=action(()=>jump(turnTarget(1)));$('#pageNo').onchange=action(e=>{
+    const body = displayedBodyPages(state.book);
+    const offset = state.page >= body ? body : 0;
+    const n = Number(e.target.value);
+    if (!Number.isInteger(n) || n < 1) {updateStatus();return}
+    return jump(offset + n - 1);
+});$('#progress').onchange=action(e=>jump(Number(e.target.value)-1));
 $('#pageNo').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();viewport.focus({preventScroll:true})}});
 document.onkeydown=e=>{if(!$('#home').hidden||$('#dialog').open||['INPUT','TEXTAREA'].includes(e.target.tagName))return;if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();action(undo)()}else if((preferences.arrowTurns&&['ArrowRight','ArrowLeft'].includes(e.key)||['PageUp','PageDown'].includes(e.key))&&!e.ctrlKey&&!e.altKey&&!e.metaKey){e.preventDefault();const next=turnTarget(['PageDown','ArrowRight'].includes(e.key)?1:-1);if(next>=0&&next<state.book.pages)action(()=>jump(next))()}};
 function loadPrefs(saved){

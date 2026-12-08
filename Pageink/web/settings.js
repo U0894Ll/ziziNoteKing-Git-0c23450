@@ -6,7 +6,7 @@ const preferences = {
     keyboardNotes: true, highlightNotes: true, markerNotes: true, inkNotes: true,
     brightness: 'system', motion: 'system', shelfSize: 'standard', customSeed: '',
     autoOcr: true, autoSai: true, customSiteUrl: '', lockX: false, lockY: false,
-    epubNoteAction: 'popup',
+    epubNoteAction: 'popup', splitEpubNotes: false,
     lockZoom: null // A locked zoom stores the scale to restore on the next launch.
 };
 
@@ -56,7 +56,7 @@ function settingsNavigation(body, epubReader) {
         ['notes', '笔记列表', 'note'], ['handwriting', '手写', 'pen'],
         ['appearance', '外观与书架', 'palette'],
         ['sai', state.linux?'外部绘图':'SAI 2', 'external'], ['sites', '网站窗口', 'globe'],
-        ['about', '关于', 'logo']
+        ['experiments', '实验功能', 'settings'], ['about', '关于', 'logo']
     ]) {
         if (epubReader && ['handwriting', 'sai'].includes(key)) continue;
         const tab = button(title, 'prefItem', () => choose(key));
@@ -266,6 +266,8 @@ function settings(afterSai = false) {
     siteLabel.htmlFor = site.id;
     panes.sites.append(siteLabel, site, el('p', 'muted', '顶栏「网站」会打开独立窗口，可在 GitHub 与 自定义网站 之间切换。'));
 
+    addToggle(panes.experiments, 'EPUB 正文与书末注释分开计页', 'splitEpubNotes');
+    panes.experiments.append(el('p', 'muted', '开启后，带独立书末注释的 EPUB 会分别显示正文和注释页码，书架进度按正文计算。'));
     aboutSettingsPane(panes.about);
     const resetSearch = addSettingsSearch(body, panes, choose);
 
@@ -295,6 +297,7 @@ function settings(afterSai = false) {
             }
         } finally { saveButton.disabled = false }
         Object.assign(preferences, draft);
+        if (!$('#home').hidden) drawShelf();
         Object.assign(state, drawing);
         if (payload.sai) state.sai = path;
         setTheme(theme);

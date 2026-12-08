@@ -83,6 +83,7 @@ def initialize():
         CREATE TABLE IF NOT EXISTS marks(id TEXT PRIMARY KEY,book TEXT,page INTEGER,body TEXT);
         CREATE INDEX IF NOT EXISTS markbook ON marks(book,page);
         CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT);
+        CREATE TABLE IF NOT EXISTS reading_progress(book TEXT PRIMARY KEY, percent INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS epub_fonts(book TEXT PRIMARY KEY,size INTEGER NOT NULL);
         """)
     with closing(db()) as con, con:
@@ -166,6 +167,41 @@ def import_book(name, source, size, manual=True):
 
 SHELF = FolderShelf(DATA,db,import_book)
 
+@lru_cache(maxsize=256)
+def body_pages(key, size, total):
+    path = BOOKS / (key + ".epub")
+    boundary = epub_notes.endnote_start(path)
+    if boundary:
+        with fitz.open(path) as doc:
+            chapter, count = boundary
+            if doc.is_reflowable and doc.chapter_count == count:
+                epub_layout.layout(doc, size)
+                pages = doc.page_number_from_location((chapter, 0))
+                if 0 < pages < total:
+                    return pages
+    return total
+
+
+def reading_percent(page, pages):
+    return (page + 1) * 100 // pages
+
+
+def shelf_snapshot():
+    snapshot = SHELF.snapshot()
+    with closing(db()) as con:
+        saved = dict(con.execute("SELECT book,percent FROM reading_progress"))
+        for book in snapshot["books"]:
+            key, page, pages = book["id"], book["page"], book["pages"]
+            if key in saved or page == 0:
+                book["progress"] = saved.get(key, 0)
+                continue
+            if book["ext"] == ".epub":
+                pages = body_pages(key, epub_font(con, key), pages)
+            # Older profiles may have only a note page recorded as the last location.
+            book["progress"] = reading_percent(page, pages) if page < pages else None
+    return snapshot
+
+
 def book_info(key):
     with closing(db()) as con:
         r = con.execute("SELECT * FROM books WHERE id=?", (key,)).fetchone()
@@ -177,6 +213,7 @@ def book_info(key):
         if book["ext"] == ".epub":
             book["fontSize"] = epub_font(con,key)
             book["fontSizes"] = epub_layout.SIZES
+            book["bodyPages"] = body_pages(key, book["fontSize"], book["pages"])
             # Keep older annotations in the library while exposing the supported reading tools.
             book["marks"] = [mark for mark in marks if mark["kind"] in EPUB_MARKS]
         else:
@@ -402,7 +439,7 @@ class Handler(BaseHTTPRequestHandler):
                                    "linux": sys.platform.startswith("linux"), **reader_settings.client_settings(db)})
         if route == "/api/shelf":
             SHELF.start()
-            return self.send_data({**SHELF.snapshot(),**collections_store.extras(db)})
+            return self.send_data({**shelf_snapshot(),**collections_store.extras(db)})
         if route == "/api/wallpaper":
             with closing(db()) as con:
                 row=con.execute("SELECT image FROM shelf_wallpaper WHERE id=1").fetchone()
@@ -512,10 +549,10 @@ class Handler(BaseHTTPRequestHandler):
             return True
         if route == "/api/shelf-config":
             SHELF.configure(b["folder"],b.get("recursive",True))
-            return SHELF.snapshot()
+            return shelf_snapshot()
         if route == "/api/rescan":
             SHELF.start(force=True)
-            return SHELF.snapshot()
+            return shelf_snapshot()
         if route == "/api/settings":
             reader_settings.save_settings(db, b)
             return True
@@ -537,6 +574,10 @@ class Handler(BaseHTTPRequestHandler):
                     page_layout.cache_clear()
                 return True
             if route == "/api/position":
+                pages = body_pages(key, epub_font(con,key), row["pages"]) if row["ext"] == ".epub" else row["pages"]
+                if n < pages:
+                    con.execute("INSERT OR REPLACE INTO reading_progress(book,percent) VALUES(?,?)",
+                                (key,reading_percent(n,pages)))
                 con.execute("UPDATE books SET page=?,seen=? WHERE id=?", (n,time.time(),key))
             elif route == "/api/mark":
                 mark = b["mark"]

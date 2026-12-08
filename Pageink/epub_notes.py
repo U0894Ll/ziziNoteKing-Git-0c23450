@@ -36,6 +36,45 @@ def spine(book):
     manifest = {item.get("id"): target(opf,item.get("href","")) for item in root.findall(".//{*}manifest/{*}item")}
     return tuple(manifest[item.attrib["idref"]][0] for item in root.findall(".//{*}spine/{*}itemref"))
 
+def note_document(root):
+    """Only count an entire spine item if all its content belongs to notes."""
+    body = root.find(".//{*}body")
+    if body is None:
+        return False
+    found = False
+    def only_notes(node):
+        nonlocal found
+        name = tag(node)
+        if name in BLOCKS | {"body", "ol", "ul"} and (
+                roles(node) & {"endnotes", "footnotes", "doc-endnotes", "doc-endnote", "doc-footnote", "footnote", "endnote"}
+                or NOTE_ID.match(node.get("id", ""))):
+            found = True
+            return True
+        if name in {"h1", "h2", "h3"}:
+            return bool(roles(node) & {"notes-header"} or
+                        "".join(node.itertext()).strip().lower() in {"notes", "endnotes", "footnotes", "注释", "批注", "尾注"})
+        if name not in {"body", "section", "div", "ol", "ul", "article"} or (node.text or "").strip():
+            return False
+        return all(only_notes(child) and not (child.tail or "").strip() for child in node)
+    return only_notes(body) and found
+
+
+@lru_cache(maxsize=64)
+def endnote_start(book):
+    """Return the first trailing notes chapter and the spine length, or None."""
+    try:
+        items = spine(book)
+        first = len(items)
+        with ZipFile(book) as archive:
+            while first and note_document(ET.fromstring(archive.read(items[first-1]))):
+                first -= 1
+        if 0 < first < len(items):
+            return first, len(items)
+    except (OSError, BadZipFile, ET.ParseError, KeyError, IndexError, ValueError, AttributeError, TypeError, RecursionError):
+        pass
+    return None
+
+
 @lru_cache(maxsize=48)
 def chapter_links(book, member):
     root = xml(book, member)
