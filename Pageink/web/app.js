@@ -113,7 +113,12 @@ function updateStatus(){
     $('#bookmark').classList.toggle('on',thisPage().some(m=>m.kind==='bookmark'));$('#undo').disabled=!state.history.length;
     $$('.tabs button').forEach(b=>b.classList.toggle('active',state.tab===b.dataset.tab));renderList();
 }
-function listRow(text,num,onClick,selected=false,iconName=null){const b=button('','row'+(selected?' active':''),onClick);if(iconName)b.insertAdjacentHTML('afterbegin',icon(iconName));b.append(el('span','label',text),el('span','num',num));return b}
+function listRow(text, num, onClick, selected = false, iconName = null) {
+    const b = button('', 'row' + (selected ? ' active' : ''), onClick);
+    if (iconName) b.insertAdjacentHTML('afterbegin', icon(iconName));
+    b.append(el('span', 'label', text), el('span', 'num', num));
+    return b;
+}
 let displayedToc = null, highlightedChapter = null;
 function renderContents(holder, toc) {
     if (displayedToc !== toc) {
@@ -160,11 +165,23 @@ function renderList() {
         ? '点击书页右上角的书签，收藏当前页。' : '当前筛选下没有笔记。可在设置中调整显示类型。'));
 }
 $$('[data-tab]').forEach(b=>b.onclick=()=>{state.tab=b.dataset.tab;updateStatus()});
-async function openBook(id){
-    await pendingMarkWrites;await positionQueue;const token=++state.version;const book=await request('/api/book?id='+id);if(token!==state.version)return;
-    clearPages();state.book=book;state.history=[];state.meta=null;state.showEdited=true;enterReader(book);
-    $('#bookTitle').textContent=book.title;$('#bookMeta').textContent=book.ext.slice(1).toUpperCase()+'　·　'+book.pages+' 页';
-    document.title=book.title+' · 滋滋笔记大王';await jump(book.page,true);
+async function openBook(id) {
+    // Let pending annotation and position writes for the previous book land first.
+    await pendingMarkWrites;
+    await positionQueue;
+    const token = ++state.version;
+    const book = await request('/api/book?id=' + id);
+    if (token !== state.version) return;
+    clearPages();
+    state.book = book;
+    state.history = [];
+    state.meta = null;
+    state.showEdited = true;
+    enterReader(book);
+    $('#bookTitle').textContent = book.title;
+    $('#bookMeta').textContent = book.ext.slice(1).toUpperCase() + '　·　' + book.pages + ' 页';
+    document.title = book.title + ' · 滋滋笔记大王';
+    await jump(book.page, true);
 }
 function absolute(p,meta=state.meta){return [p[0]*meta.width,p[1]*meta.height]}
 function strokeShape(m,meta=state.meta){
@@ -297,16 +314,36 @@ ink.onpointerup=action(async e=>{
 ink.onlostpointercapture=ink.onpointercancel=e=>{touches.delete(e.pointerId);if(draft?.pointer===e.pointerId){draft=null;renderMarks()}};
 }
 let lastPenContact=-Infinity;
-$('#zoomIn').onclick=()=>changeZoom(state.zoom+.15);$('#zoomOut').onclick=()=>changeZoom(state.zoom-.15);$('#zoom').onclick=()=>changeZoom(1);
-$('#prev').onclick=action(()=>jump(turnTarget(-1)));$('#next').onclick=action(()=>jump(turnTarget(1)));$('#pageNo').onchange=action(e=>{
+$('#zoomIn').onclick = () => changeZoom(state.zoom + .15);
+$('#zoomOut').onclick = () => changeZoom(state.zoom - .15);
+$('#zoom').onclick = () => changeZoom(1);
+$('#prev').onclick = action(() => jump(turnTarget(-1)));
+$('#next').onclick = action(() => jump(turnTarget(1)));
+$('#pageNo').onchange = action(e => {
+    // In the EPUB notes section the box shows note page numbers, counted after the body.
     const body = displayedBodyPages(state.book);
     const offset = state.page >= body ? body : 0;
     const n = Number(e.target.value);
-    if (!Number.isInteger(n) || n < 1) {updateStatus();return}
+    if (!Number.isInteger(n) || n < 1) { updateStatus(); return; }
     return jump(offset + n - 1);
-});$('#progress').onchange=action(e=>jump(Number(e.target.value)-1));
-$('#pageNo').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();viewport.focus({preventScroll:true})}});
-document.onkeydown=e=>{if(!$('#home').hidden||$('#dialog').open||['INPUT','TEXTAREA'].includes(e.target.tagName))return;if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();action(undo)()}else if((preferences.arrowTurns&&['ArrowRight','ArrowLeft'].includes(e.key)||['PageUp','PageDown'].includes(e.key))&&!e.ctrlKey&&!e.altKey&&!e.metaKey){e.preventDefault();const next=turnTarget(['PageDown','ArrowRight'].includes(e.key)?1:-1);if(next>=0&&next<state.book.pages)action(()=>jump(next))()}};
+});
+$('#progress').onchange = action(e => jump(Number(e.target.value) - 1));
+$('#pageNo').addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); viewport.focus({ preventScroll: true }); }
+});
+document.onkeydown = e => {
+    if (!$('#home').hidden || $('#dialog').open || ['INPUT', 'TEXTAREA'].includes(e.target.tagName)) return;
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        action(undo)();
+        return;
+    }
+    const turnKey = (preferences.arrowTurns && ['ArrowRight', 'ArrowLeft'].includes(e.key)) || ['PageUp', 'PageDown'].includes(e.key);
+    if (!turnKey || e.ctrlKey || e.altKey || e.metaKey) return;
+    e.preventDefault();
+    const next = turnTarget(['PageDown', 'ArrowRight'].includes(e.key) ? 1 : -1);
+    if (next >= 0 && next < state.book.pages) action(() => jump(next))();
+};
 function loadPrefs(saved){
     try{const p=JSON.parse(saved||'{}');for(const k of ['ink','highlight'])if(p[k])Object.assign(brush[k],p[k]);brush.ink.pressure=brush.ink.pressure!==false;
         if(!Array.isArray(brush.ink.presets))brush.ink.presets=[];
@@ -330,21 +367,55 @@ function saveBrush(){
 window.addEventListener('pagehide',()=>{flushBrushSave().catch(()=>{})});
 function brushPanel(){
     if(state.mode==='ink'){closeDialog();showInkPalette();return}
-    const epub=isEpubBook();
-    const b=dialog(epub?'文字高亮颜色':'笔刷设置');const k=(state.mode==='ink'||isShape(state.mode))?'ink':'highlight';const current=brush[k];
-    if(!epub){
-        const modes=el('div','options');for(const [mode,title] of (preferences.penEnabled?[['ink','手写笔'],['highlight','荧光笔']]:[['highlight','荧光笔']]))modes.append(button(title,'pill'+(k===mode?' chosen':''),()=>{chooseMode(mode);brushPanel()}));b.append(modes);
+    const epub = isEpubBook();
+    const b = dialog(epub ? '文字高亮颜色' : '笔刷设置');
+    const k = (state.mode === 'ink' || isShape(state.mode)) ? 'ink' : 'highlight';
+    const current = brush[k];
+    const choose = change => () => { change(); saveBrush(); brushPanel(); };
+    if (!epub) {
+        const modes = el('div', 'options');
+        const tools = preferences.penEnabled ? [['ink', '手写笔'], ['highlight', '荧光笔']] : [['highlight', '荧光笔']];
+        for (const [mode, title] of tools) {
+            modes.append(button(title, 'pill' + (k === mode ? ' chosen' : ''), () => { chooseMode(mode); brushPanel(); }));
+        }
+        b.append(modes);
     }
-    const presets=el('div','options');const presetsForTool=k==='ink'?[['细线笔','#373042',1.5],['书写笔','#373042',3],['红色批改笔','#af435f',3.5]]:[['重点黄','#eed55f',14],['定义绿','#b6cf85',12],['疑问紫','#b9a1e0',12]];
-    for(const [name,color,size] of presetsForTool)presets.append(button(name,'pill',()=>{current.color=color;if(!epub)current.size=size;saveBrush();brushPanel()}));
-    b.append(el('label','','常用预设'),presets);
-    const colors=el('div','options');for(const col of (k==='ink'?['#373042','#554695','#af435f','#326a81','#41765e']:['#eed55f','#b6cf85','#b9a1e0','#ef9ea5','#83cbe0'])){const n=button('','color'+(current.color===col?' chosen':''),()=>{current.color=col;saveBrush();brushPanel()});n.style.background=col;n.setAttribute('aria-label',col);colors.append(n)}
-    b.append(el('label','','颜色'),colors);
-    if(epub)return;
-    const l=el('label','','粗细 · '+current.size);const range=el('input','field');range.type='range';range.min=k==='ink'?1:4;range.max=k==='ink'?12:32;range.step=.5;range.value=current.size;range.oninput=()=>{current.size=+range.value;l.textContent='粗细 · '+current.size;saveBrush()};b.append(l,range);
-    const opt=(title,checked,cb)=>{const wrap=el('label','options');const c=el('input');c.type='checkbox';c.checked=checked;c.onchange=()=>cb(c.checked);wrap.append(c,document.createTextNode(title));b.append(wrap)};
-    if(k==='highlight')opt('自由划线（有文字时也使用画笔）',state.free,on=>{state.free=on;setMode('highlight');saveBrush()});
-    opt('用手指书写（关闭时手指拖动页面）',!!state.fingerInk,on=>{state.fingerInk=on;saveBrush()});
+    const presets = el('div', 'options');
+    const presetsForTool = k === 'ink'
+        ? [['细线笔', '#373042', 1.5], ['书写笔', '#373042', 3], ['红色批改笔', '#af435f', 3.5]]
+        : [['重点黄', '#eed55f', 14], ['定义绿', '#b6cf85', 12], ['疑问紫', '#b9a1e0', 12]];
+    for (const [name, color, size] of presetsForTool) {
+        presets.append(button(name, 'pill', choose(() => { current.color = color; if (!epub) current.size = size; })));
+    }
+    b.append(el('label', '', '常用预设'), presets);
+    const colors = el('div', 'options');
+    const palette = k === 'ink'
+        ? ['#373042', '#554695', '#af435f', '#326a81', '#41765e']
+        : ['#eed55f', '#b6cf85', '#b9a1e0', '#ef9ea5', '#83cbe0'];
+    for (const col of palette) {
+        const n = button('', 'color' + (current.color === col ? ' chosen' : ''), choose(() => { current.color = col; }));
+        n.style.background = col;
+        n.setAttribute('aria-label', col);
+        colors.append(n);
+    }
+    b.append(el('label', '', '颜色'), colors);
+    if (epub) return;
+    const l = el('label', '', '粗细 · ' + current.size);
+    const range = el('input', 'field');
+    Object.assign(range, { type: 'range', min: k === 'ink' ? 1 : 4, max: k === 'ink' ? 12 : 32, step: .5, value: current.size });
+    range.oninput = () => { current.size = +range.value; l.textContent = '粗细 · ' + current.size; saveBrush(); };
+    b.append(l, range);
+    const opt = (title, checked, cb) => {
+        const wrap = el('label', 'options');
+        const c = el('input');
+        c.type = 'checkbox';
+        c.checked = checked;
+        c.onchange = () => cb(c.checked);
+        wrap.append(c, document.createTextNode(title));
+        b.append(wrap);
+    };
+    if (k === 'highlight') opt('自由划线（有文字时也使用画笔）', state.free, on => { state.free = on; setMode('highlight'); saveBrush(); });
+    opt('用手指书写（关闭时手指拖动页面）', !!state.fingerInk, on => { state.fingerInk = on; saveBrush(); });
 }
 $('#shapeTool').onclick=chooseShape;
 $('#penSettings').onclick=brushPanel;
@@ -367,7 +438,16 @@ $('#file').onchange=action(async e=>{
     const res=await request('/api/import',{method:'POST',headers:{'X-Filename':encodeURIComponent(f.name),'Content-Type':'application/octet-stream'},body:f});
     state.tab='toc';await openBook(res.id);say('已加入书架');
 });
-$('#export').onclick=()=>{const b=state.book;const notes=[...b.marks].filter(m=>m.kind!=='bookmark').sort((a,b)=>a.page-b.page);
-    const text=['# '+b.title,...notes.map(m=>'## 第 '+(m.page+1)+' 页\n\n'+(m.text||label(m)).split('\n').map(s=>'> '+s).join('\n')+'\n\n'+(m.note||''))].join('\n\n');
-    const u=URL.createObjectURL(new Blob(['\uFEFF'+text],{type:'text/markdown;charset=utf-8'}));const a=el('a');a.href=u;a.download=b.title.replace(/[<>:"/\\|?*]/g,'_')+'-笔记.md';a.click();setTimeout(()=>URL.revokeObjectURL(u),1500);
+// Export every text note of the open book as a Markdown file.
+$('#export').onclick = () => {
+    const b = state.book;
+    const notes = b.marks.filter(m => m.kind !== 'bookmark').sort((x, y) => x.page - y.page);
+    const quote = m => (m.text || label(m)).split('\n').map(s => '> ' + s).join('\n');
+    const text = ['# ' + b.title, ...notes.map(m => '## 第 ' + (m.page + 1) + ' 页\n\n' + quote(m) + '\n\n' + (m.note || ''))].join('\n\n');
+    const u = URL.createObjectURL(new Blob(['\uFEFF' + text], { type: 'text/markdown;charset=utf-8' }));
+    const a = el('a');
+    a.href = u;
+    a.download = b.title.replace(/[<>:"/\\|?*]/g, '_') + '-笔记.md';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(u), 1500);
 };

@@ -1,11 +1,88 @@
-.paper>.epubRef{position:absolute;z-index:1;min-width:0;min-height:0;padding:0;border:0;background:transparent;user-select:none;touch-action:manipulation;border-radius:3px;cursor:pointer}
-.paper>.epubRef:focus-visible,.paper>.epubRef:hover{background:color-mix(in srgb,var(--accent) 14%,transparent)}
-#viewport.handTool .paper>.epubRef{pointer-events:none}
-#epubNoteBubble{position:fixed;inset:auto;margin:0;width:min(320px,calc(100vw - 16px));padding:14px 16px;overflow:visible;border:1px solid var(--line);border-radius:17px;color:var(--ink);background:var(--surface);box-shadow:0 6px 24px #15122038;user-select:text}
-#epubNoteBubble::after{content:'';position:absolute;left:var(--arrow-x);width:12px;height:12px;background:var(--surface);transform:translateX(-50%) rotate(45deg);pointer-events:none}
-#epubNoteBubble[data-side=above]::after{bottom:-7px;border-right:1px solid var(--line);border-bottom:1px solid var(--line)}
-#epubNoteBubble[data-side=below]::after{top:-7px;border-left:1px solid var(--line);border-top:1px solid var(--line)}
-.epubNoteHead{display:flex;align-items:center;gap:8px}
-#epubNoteTitle{margin-right:auto;font-size:14px}
-#epubNoteBody{max-height:min(36vh,225px);overflow:auto;overscroll-behavior:contain;white-space:pre-line;overflow-wrap:anywhere;margin:8px 0 0;line-height:1.6;font-size:14px}
-#epubNoteJump,#epubNoteClose{font-size:12px;color:var(--deep);border-radius:8px;padding:4px 6px}
+.paper>.epubRef {
+    position:absolute;
+    z-index:1;
+    min-width:0;
+    min-height:0;
+    padding:0;
+    border:0;
+    background:transparent;
+    user-select:none;
+    touch-action:manipulation;
+    border-radius:3px;
+    cursor:pointer;
+}
+
+.paper>.epubRef:focus-visible,.paper>.epubRef:hover {
+    background:color-mix(in srgb,var(--accent) 14%,transparent);
+}
+
+#viewport.handTool .paper>.epubRef {
+    pointer-events:none;
+}
+
+#epubNoteBubble {
+    position:fixed;
+    inset:auto;
+    margin:0;
+    width:min(320px,calc(100vw - 16px));
+    padding:14px 16px;
+    overflow:visible;
+    border:1px solid var(--line);
+    border-radius:17px;
+    color:var(--ink);
+    background:var(--surface);
+    box-shadow:0 6px 24px #15122038;
+    user-select:text;
+}
+
+#epubNoteBubble::after {
+    content:'';
+    position:absolute;
+    left:var(--arrow-x);
+    width:12px;
+    height:12px;
+    background:var(--surface);
+    transform:translateX(-50%) rotate(45deg);
+    pointer-events:none;
+}
+
+#epubNoteBubble[data-side=above]::after {
+    bottom:-7px;
+    border-right:1px solid var(--line);
+    border-bottom:1px solid var(--line);
+}
+
+#epubNoteBubble[data-side=below]::after {
+    top:-7px;
+    border-left:1px solid var(--line);
+    border-top:1px solid var(--line);
+}
+
+.epubNoteHead {
+    display:flex;
+    align-items:center;
+    gap:8px;
+}
+
+#epubNoteTitle {
+    margin-right:auto;
+    font-size:14px;
+}
+
+#epubNoteBody {
+    max-height:min(36vh,225px);
+    overflow:auto;
+    overscroll-behavior:contain;
+    white-space:pre-line;
+    overflow-wrap:anywhere;
+    margin:8px 0 0;
+    line-height:1.6;
+    font-size:14px;
+}
+
+#epubNoteJump,#epubNoteClose {
+    font-size:12px;
+    color:var(--deep);
+    border-radius:8px;
+    padding:4px 6px;
+}
