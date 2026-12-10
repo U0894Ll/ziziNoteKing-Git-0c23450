@@ -1,13 +1,12 @@
 """Add saved SAI edits to a PDF while retaining the original page content and text."""
 import io
 
-from document_engine import fitz
+from document_engine import fitz, render_rgb
 from PIL import Image, ImageChops
 
 
 def place_psd(page, path):
-    pix = page.get_pixmap(matrix=fitz.Matrix(2,2),colorspace=fitz.csRGB,alpha=False)
-    original = Image.frombytes("RGB",(pix.width,pix.height),pix.samples)
+    original = render_rgb(page)
     with Image.open(path) as src:
         composite = src.convert("RGB")
     if composite.size != original.size:

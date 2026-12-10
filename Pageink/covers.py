@@ -6,7 +6,7 @@ from pathlib import Path
 from urllib.parse import unquote
 from xml.etree import ElementTree as ET
 
-from document_engine import fitz
+from document_engine import render_rgb
 from PIL import Image, ImageOps
 
 MAX_COVER = 24 * 1024 * 1024
@@ -75,8 +75,7 @@ def cover_jpeg(path, doc):
             pass
     page = doc[0]
     scale = min(420/page.rect.width,560/page.rect.height)
-    pix = page.get_pixmap(matrix=fitz.Matrix(scale,scale),colorspace=fitz.csRGB,alpha=False)
     buf = io.BytesIO()
-    Image.frombytes("RGB", (pix.width, pix.height), pix.samples).save(buf, "JPEG", quality=88)
+    render_rgb(page, scale).save(buf, "JPEG", quality=88)
     return buf.getvalue()
 

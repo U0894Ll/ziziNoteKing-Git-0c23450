@@ -26,6 +26,7 @@
 
 ## 改代码时要注意
 
+- PyMuPDF 不是线程安全的：所有 fitz 调用都要在 `reader.py` 的 `LOCK` 里做。把页面转成图片用 `document_engine.render_rgb`（锁内），编码 PNG 用 `png_bytes`（锁外，可并行）。
 - 新增前端文件：要同时加进 `reader.py` 的 `STATIC` 白名单和 `web/index.html`，否则会 404。
 - 新增批注类型或工具模式：`reader.py` 的 `/api/mark` 和 `reader_settings.save_settings` 里各有一份白名单。
 - 打包只收 `Pageink/*.py`、`Pageink/web/*` 和指定文件。新增子文件夹或其他类型的文件，要同步修改 `tools/build_deb.py` 和 `packaging/build_windows.py`。
@@ -35,4 +36,5 @@
 
 - 运行依赖：`sudo apt install python3-fitz python3-pil tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng xdg-utils zenity`（装 deb 时 apt 会自动带上）。
 - 开发调试：`PAGEINK_DATA=<临时目录> python3 Pageink/reader.py --test` 会打印带令牌的地址，用浏览器打开即可，不会动到用户真实的书架数据（默认在 `~/.local/share/pageink`）。
+- 文本文件统一用 LF 换行（见 `.gitattributes`），不要写回 CRLF。
 - 改完 Python 至少跑一次 `python3 -m py_compile Pageink/*.py`，之后删掉生成的 `__pycache__`。

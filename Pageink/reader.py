@@ -24,7 +24,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from document_engine import fitz
+from document_engine import fitz, png_bytes, render_rgb
 from app_version import PROJECT_URL, VERSION
 from PIL import Image
 from shelf import FolderShelf, choose_folder
@@ -172,7 +172,8 @@ def body_pages(key, size, total):
     path = BOOKS / (key + ".epub")
     boundary = epub_notes.endnote_start(path)
     if boundary:
-        with fitz.open(path) as doc:
+        # The shelf asks for this without holding LOCK; PyMuPDF must never run on two threads.
+        with LOCK, fitz.open(path) as doc:
             chapter, count = boundary
             if doc.is_reflowable and doc.chapter_count == count:
                 epub_layout.layout(doc, size)
@@ -265,6 +266,26 @@ def page_layout(key):
         return [(r.width, r.height) for r in (p.rect for p in doc)], ends
 
 
+def book_cover(key, original=False):
+    """JPEG cover: the user's custom cover unless the original is asked for. Call with LOCK held."""
+    if not original:
+        with closing(db()) as con:
+            override = con.execute("SELECT image FROM custom_covers WHERE book=?", (key,)).fetchone()
+        if override:
+            return override[0]
+    if len(key) != 64 or any(c not in "0123456789abcdef" for c in key):
+        raise ValueError("无效书籍")
+    cache = DATA / "covers" / (key + ".jpg")
+    if not cache.exists():
+        cache.parent.mkdir(exist_ok=True)
+        with open_book(key) as doc:
+            raw = cover_jpeg(Path(doc.name), doc)
+        with tempfile.NamedTemporaryFile(dir=cache.parent, delete=False) as out:
+            out.write(raw)
+        os.replace(out.name, cache)
+    return cache.read_bytes()
+
+
 def page_data(page):
     # PDF text coordinates precede page rotation. Map individual glyphs into display space.
     w, h = page.rect.width, page.rect.height
@@ -292,13 +313,12 @@ CLOCK = ReadingClock(db)
 
 
 def psd_from_page(path, page, returned=None):
-    # Two standard RGB layers: the page and a transparent editable ink layer.
-    pix = page.get_pixmap(matrix=fitz.Matrix(2,2), colorspace=fitz.csRGB, alpha=False)
-    w,h = pix.width,pix.height
-    image = Image.frombytes("RGB",(w,h),pix.samples)
+    # Two standard RGB layers: the page (or a page image returned earlier) and a transparent ink layer.
     if returned and returned.exists():
         with Image.open(returned) as edited:
             image = edited.convert("RGB")
+    else:
+        image = render_rgb(page)
     write_psd(path, image)
 
 
@@ -322,20 +342,19 @@ def import_page_image(key,n,stream,size):
         with LOCK, open_book(key) as doc:
             if not 0<=n<len(doc):
                 raise ValueError("页码无效。")
-            pix=doc[n].get_pixmap(matrix=fitz.Matrix(2,2),colorspace=fitz.csRGB,alpha=False)
-            if abs((src.width/src.height)/(pix.width/pix.height)-1)>.015:
-                raise ValueError("图片比例与本页不同。请从 SAI 2 导出完整画布，保留页边。")
-            base=Image.frombytes("RGB",(pix.width,pix.height),pix.samples)
-            image=src.convert("RGBA").resize(base.size,Image.Resampling.LANCZOS)
-            base.paste(image,mask=image.getchannel("A"))
-            p=edit_path(key,n).with_suffix(".png")
-            with tempfile.NamedTemporaryFile(dir=EDITS,delete=False) as f:
-                name=f.name
-            try:
-                base.save(name,format="PNG")
-                os.replace(name,p)
-            finally:
-                Path(name).unlink(missing_ok=True)
+            base=render_rgb(doc[n])
+        if abs((src.width/src.height)/(base.width/base.height)-1)>.015:
+            raise ValueError("图片比例与本页不同。请从 SAI 2 导出完整画布，保留页边。")
+        image=src.convert("RGBA").resize(base.size,Image.Resampling.LANCZOS)
+        base.paste(image,mask=image.getchannel("A"))
+    p=edit_path(key,n).with_suffix(".png")
+    with tempfile.NamedTemporaryFile(dir=EDITS,delete=False) as f:
+        name=f.name
+    try:
+        base.save(name,format="PNG")
+        os.replace(name,p)
+    finally:
+        Path(name).unlink(missing_ok=True)
 
 
 def sai_state(path):
@@ -452,74 +471,71 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_data(INDEX.search(key,q.get("q","")))
         if route == "/api/export-pdf":
             return self.download_pdf(key)
+        # Only the PyMuPDF work happens under LOCK. PNG encoding and the socket write run
+        # afterwards, so several pages and thumbnails can be encoded and sent in parallel.
         with LOCK:
-            if route == "/api/book":
-                return self.send_data(book_info(key))
-            if route == "/api/page-sizes":
-                return self.send_data(page_layout(key)[0])
-            if route == "/api/sai-state":
-                with closing(db()) as con:
-                    row = con.execute("SELECT ext,pages FROM books WHERE id=?", (key,)).fetchone()
-                n = int(q.get("p",0))
-                if not row or not 0 <= n < row["pages"]:
-                    raise ValueError("书籍或页码无效。")
-                return self.send_data("" if row["ext"] == ".epub" else sai_state(latest_edit(key,n)))
-            if route == "/api/cover":
-                if q.get("original")!="1":
-                    with closing(db()) as con:
-                        override=con.execute("SELECT image FROM custom_covers WHERE book=?",(key,)).fetchone()
-                    if override:
-                        return self.send_data(override[0],"image/jpeg")
-                if len(key)!=64 or any(c not in "0123456789abcdef" for c in key):
-                    raise ValueError("无效书籍")
-                cache=DATA/"covers"/(key+".jpg")
-                if not cache.exists():
-                    cache.parent.mkdir(exist_ok=True)
-                    with open_book(key) as doc:
-                        raw=cover_jpeg(Path(doc.name),doc)
-                    with tempfile.NamedTemporaryFile(dir=cache.parent,delete=False) as out:
-                        out.write(raw)
-                    os.replace(out.name,cache)
-                return self.send_data(cache.read_bytes(),"image/jpeg")
-            with open_book(key,q.get("fontSize")) as doc:
-                n = int(q.get("p",0))
-                epub = Path(doc.name).suffix.lower() == ".epub"
-                ends = page_layout(key)[1] if epub else ()
-                if not 0 <= n < (ends[-1] if ends else len(doc)):
-                    raise ValueError("页码超出范围。")
-                if ends:
-                    # Absolute page lookup can paginate every chapter of a freshly opened EPUB.
-                    chapter = bisect_right(ends, n)
-                    p = doc.load_page((chapter, n - (ends[chapter-1] if chapter else 0)))
-                else:
-                    p = doc.load_page(n)
-                path = None if epub else latest_edit(key,n)
-                if route == "/api/page":
-                    info = page_data(p)
-                    if epub:
-                        info["noteRefs"] = epub_notes.page_refs(doc,p,chapter,ends)
-                    if doc.is_pdf:
-                        row=INDEX.cached(key,n)
-                        if row is not None and row[0] is not None:
-                            info["lines"]=json.loads(row[0])
-                            info["recognized"]=True
-                        info["needsOcr"]=row is None and needs_ocr(p,info["lines"])
-                    info["sai"] = sai_state(path) if path else ""
-                    return self.send_data(info)
-                if route == "/api/image":
-                    if q.get("thumbnail") == "1":
-                        scale = 192 / max(p.rect.width,p.rect.height)
-                        pix = p.get_pixmap(matrix=fitz.Matrix(scale,scale),alpha=False)
-                        return self.send_data(pix.tobytes("png"),"image/png")
-                    if q.get("edited") == "1" and path and path.exists():
-                        with Image.open(path) as layer:
-                            buffer = io.BytesIO()
-                            layer.convert("RGB").save(buffer,format="PNG")
-                            return self.send_data(buffer.getvalue(),"image/png")
-                    zoom = min(6, max(.6,float(q.get("px",1200))/p.rect.width), 3000/max(p.rect.width,p.rect.height))
-                    pix = p.get_pixmap(matrix=fitz.Matrix(zoom,zoom),alpha=False)
-                    return self.send_data(pix.tobytes("png"),"image/png")
-        self.send_error(404)
+            reply = self.book_reply(route, q, key)
+        if reply is None:
+            return self.send_error(404)
+        data, mime = reply
+        if isinstance(data, Path):
+            with Image.open(data) as layer:
+                data = png_bytes(layer.convert("RGB"))
+        elif isinstance(data, Image.Image):
+            data = png_bytes(data)
+        self.send_data(data, mime)
+
+    def book_reply(self, route, q, key):
+        """Answer a per-book GET while LOCK is held. Returns (data, mime) or None for an unknown route.
+
+        data may be a Pillow image or the Path of an SAI edit; get_route encodes those to PNG.
+        """
+        if route == "/api/book":
+            return book_info(key), "application/json"
+        if route == "/api/page-sizes":
+            return page_layout(key)[0], "application/json"
+        if route == "/api/sai-state":
+            with closing(db()) as con:
+                row = con.execute("SELECT ext,pages FROM books WHERE id=?", (key,)).fetchone()
+            n = int(q.get("p",0))
+            if not row or not 0 <= n < row["pages"]:
+                raise ValueError("书籍或页码无效。")
+            return ("" if row["ext"] == ".epub" else sai_state(latest_edit(key,n))), "application/json"
+        if route == "/api/cover":
+            return book_cover(key, q.get("original") == "1"), "image/jpeg"
+        if route not in ("/api/page", "/api/image"):
+            return None
+        with open_book(key,q.get("fontSize")) as doc:
+            n = int(q.get("p",0))
+            epub = Path(doc.name).suffix.lower() == ".epub"
+            ends = page_layout(key)[1] if epub else ()
+            if not 0 <= n < (ends[-1] if ends else len(doc)):
+                raise ValueError("页码超出范围。")
+            if ends:
+                # Absolute page lookup can paginate every chapter of a freshly opened EPUB.
+                chapter = bisect_right(ends, n)
+                p = doc.load_page((chapter, n - (ends[chapter-1] if chapter else 0)))
+            else:
+                p = doc.load_page(n)
+            path = None if epub else latest_edit(key,n)
+            if route == "/api/page":
+                info = page_data(p)
+                if epub:
+                    info["noteRefs"] = epub_notes.page_refs(doc,p,chapter,ends)
+                if doc.is_pdf:
+                    row=INDEX.cached(key,n)
+                    if row is not None and row[0] is not None:
+                        info["lines"]=json.loads(row[0])
+                        info["recognized"]=True
+                    info["needsOcr"]=row is None and needs_ocr(p,info["lines"])
+                info["sai"] = sai_state(path) if path else ""
+                return info, "application/json"
+            if q.get("thumbnail") == "1":
+                return render_rgb(p, 192 / max(p.rect.width,p.rect.height)), "image/png"
+            if q.get("edited") == "1" and path and path.exists():
+                return path, "image/png"
+            zoom = min(6, max(.6,float(q.get("px",1200))/p.rect.width), 3000/max(p.rect.width,p.rect.height))
+            return render_rgb(p, zoom), "image/png"
 
     def download_pdf(self,key):
         with tempfile.TemporaryDirectory(dir=DATA) as tmp:

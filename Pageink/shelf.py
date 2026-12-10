@@ -129,44 +129,9 @@ class FolderShelf:
 
     def _run(self, root, recursive):
         problems = []
-        result = []
+        message = ""
         try:
-            if not Path(root).is_dir():
-                raise OSError("文件夹暂时不可访问，已保留上次书目。")
-            with closing(self.db()) as con:
-                cache = {r["path"]:r for r in con.execute("SELECT * FROM shelf_files WHERE root=?", (root,))}
-            def listing_error(err):
-                raise err
-            for current, dirs, names in os.walk(root,onerror=listing_error,followlinks=False):
-                if self.config() != (root,recursive):
-                    return
-                dirs[:] = [n for n in dirs if recursive and not (Path(current)/n).is_junction()
-                           and not (Path(current)/n).is_symlink() and (Path(current)/n).resolve()!=self.data.resolve()]
-                for name in names:
-                    path = Path(current)/name
-                    if path.suffix.lower() not in FORMATS or path.is_symlink():
-                        continue
-                    entry = str(path)
-                    old = cache.get(entry)
-                    try:
-                        info = path.stat()
-                        sig = (info.st_size,info.st_mtime_ns)
-                        if old and sig==(old["size"],old["mtime"]):
-                            key = old["book"]
-                        else:
-                            with path.open("rb") as f:
-                                key = self.importer(name,f,info.st_size,manual=False)
-                        result.append((root,entry,*sig,key))
-                    except Exception as ex:
-                        problems.append(f"{name}：{ex}")
-                        if old:
-                            result.append((root,entry,old["size"],old["mtime"],old["book"]))
-            if self.config() != (root,recursive):
-                return
-            with closing(self.db()) as con, con:
-                con.execute("DELETE FROM shelf_files WHERE root=?",(root,))
-                con.executemany("INSERT INTO shelf_files VALUES(?,?,?,?,?)",result)
-            message = f"文件夹内 {len(result)} 个书籍文件"
+            message = self._scan(root, recursive, problems)
         except OSError as ex:
             message = str(ex)
         finally:
@@ -174,8 +139,48 @@ class FolderShelf:
             with self.guard:
                 self.running = False
                 self.last = time.monotonic()
-                self.status = locals().get("message","")
+                self.status = message
                 self.errors = problems
             if changed:
                 self.start(force=True)
+
+    def _scan(self, root, recursive, problems):
+        """Import new or changed files under root. Returns the status line, or "" if the shelf folder changed meanwhile."""
+        if not Path(root).is_dir():
+            raise OSError("文件夹暂时不可访问，已保留上次书目。")
+        with closing(self.db()) as con:
+            cache = {r["path"]:r for r in con.execute("SELECT * FROM shelf_files WHERE root=?", (root,))}
+        def listing_error(err):
+            raise err
+        result = []
+        for current, dirs, names in os.walk(root,onerror=listing_error,followlinks=False):
+            if self.config() != (root,recursive):
+                return ""
+            dirs[:] = [n for n in dirs if recursive and not (Path(current)/n).is_junction()
+                       and not (Path(current)/n).is_symlink() and (Path(current)/n).resolve()!=self.data.resolve()]
+            for name in names:
+                path = Path(current)/name
+                if path.suffix.lower() not in FORMATS or path.is_symlink():
+                    continue
+                entry = str(path)
+                old = cache.get(entry)
+                try:
+                    info = path.stat()
+                    sig = (info.st_size,info.st_mtime_ns)
+                    if old and sig==(old["size"],old["mtime"]):
+                        key = old["book"]
+                    else:
+                        with path.open("rb") as f:
+                            key = self.importer(name,f,info.st_size,manual=False)
+                    result.append((root,entry,*sig,key))
+                except Exception as ex:
+                    problems.append(f"{name}：{ex}")
+                    if old:
+                        result.append((root,entry,old["size"],old["mtime"],old["book"]))
+        if self.config() != (root,recursive):
+            return ""
+        with closing(self.db()) as con, con:
+            con.execute("DELETE FROM shelf_files WHERE root=?",(root,))
+            con.executemany("INSERT INTO shelf_files VALUES(?,?,?,?,?)",result)
+        return f"文件夹内 {len(result)} 个书籍文件"
 
