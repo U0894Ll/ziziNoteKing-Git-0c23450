@@ -26,7 +26,11 @@
 
 ## 改代码时要注意
 
-- PyMuPDF 不是线程安全的：所有 fitz 调用都要在 `reader.py` 的 `LOCK` 里做。把页面转成图片用 `document_engine.render_rgb`（锁内），编码 PNG 用 `png_bytes`（锁外，可并行）。
+- PyMuPDF 不是线程安全的：所有 fitz 调用都要在 `reader.py` 的 `LOCK` 里做。把页面转成图片用 `document_engine.render_rgb`（锁内），编码用 `png_bytes` / `jpeg_bytes`（锁外，可并行）。
+- `open_book` 会让最近两本 EPUB/MOBI 保持打开并排好版（`TYPESET`），用 `with` 取用即可，不要自己 `close()`。要重新排版的地方传 `keep=False` 拿独立副本，改完调用 `forget_typeset`。
+- EPUB 分页结果按「书 + 字号」存在 `epub_pagination` 表里。改了 `epub_layout.layout()` 的排版参数，必须同时改 `epub_layout.SIGNATURE`，旧的分页才会作废。
+- 「低配设备模式」：前端用 `lowPower()` 判断（设置里可选自动 / 开启 / 关闭），新增耗性能的功能时考虑在这个模式下减量。
+- 文件管理器「打开方式」：`launcher.cs` 把文件路径传给 `start.pyw`，`file_open.py` 负责导入、交给已打开的窗口（`instance.json` + `/api/remote-open`），页面用 `/api/wait-open` 长轮询接收。
 - 新增前端文件：要同时加进 `reader.py` 的 `STATIC` 白名单和 `web/index.html`，否则会 404。
 - 新增批注类型或工具模式：`reader.py` 的 `/api/mark` 和 `reader_settings.save_settings` 里各有一份白名单。
 - 打包只收 `Pageink/*.py`、`Pageink/web/*` 和指定文件。新增子文件夹或其他类型的文件，要同步修改 `tools/build_deb.py` 和 `packaging/build_windows.py`。

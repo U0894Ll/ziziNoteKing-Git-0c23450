@@ -420,9 +420,11 @@ main {
 
 .textLayer {
     color:transparent;
-    font-family:Arial,sans-serif;
+    font-family:Arial,sans-serif; /* glyphMeasure in app.js measures in this font */
     line-height:1;
     overflow:hidden;
+    /* Pages loaded ahead of time skip laying out their glyphs until they come near the screen. */
+    content-visibility:auto;
 }
 
 .textLayer span {

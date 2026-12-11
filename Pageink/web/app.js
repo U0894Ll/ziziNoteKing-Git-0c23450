@@ -35,17 +35,30 @@ function thisPage(){return marksOnPage(state.page)}
 function label(m){return m.text||shapeNames[m.kind]||textMarkNames[m.kind]||({marker:'自由荧光笔',ink:'手写笔迹',bookmark:'书签',highlight:'文字高亮'})[m.kind]}
 function showSide(on){$('#sidebar').hidden=!on;$('#showSide').hidden=on;resizePaper()}
 $('#showSide').onclick=()=>showSide(true);$('#hideSide').onclick=()=>showSide(false);
+// Glyph widths per pixel of font size, measured once on a canvas in the text layer's font
+// (.textLayer in app.css). Reading them from the page instead forces a layout of every glyph.
+const glyphMeasure = document.createElement('canvas').getContext('2d');
+glyphMeasure.font = '100px Arial, sans-serif';
+const glyphWidths = new Map();
+function glyphWidth(text) {
+    let width = glyphWidths.get(text);
+    if (width === undefined) {
+        width = glyphMeasure.measureText(text).width / 100;
+        glyphWidths.set(text, width);
+    }
+    return width;
+}
+
 function fitText(surface) {
     if (!surface?.meta) return;
     const width = surface.node.clientWidth, height = surface.node.clientHeight;
     if (!width || !height || (surface.textFit?.width === width && surface.textFit.height === height)) return;
-    const chars = [...surface.text.children];
-    for (const char of chars) char.style.fontSize = Number(char.dataset.h) * height + 'px';
-    // Read all glyph widths together after the font sizes have been applied.
-    const widths = chars.map(char => char.offsetWidth);
-    chars.forEach((char, i) => {
-        if (widths[i]) char.style.transform = 'scaleX(' + Number(char.dataset.w) * width / widths[i] + ')';
-    });
+    for (const char of surface.text.children) {
+        const size = Number(char.dataset.h) * height;
+        char.style.fontSize = size + 'px';
+        const natural = glyphWidth(char.textContent) * size;
+        if (natural) char.style.transform = 'scaleX(' + Number(char.dataset.w) * width / natural + ')';
+    }
     surface.textFit = { width, height };
 }
 

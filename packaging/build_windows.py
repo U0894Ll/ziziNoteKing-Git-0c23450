@@ -127,6 +127,13 @@ for dest,physical in sorted(payload.items()):
     filekey=d.add_file(dest.name,src=str(physical.resolve()))
     if dest==PurePosixPath('Pageink.exe'):
         add('Shortcut',[('StartPageink','ProgramMenuFolder','ZIZINOTE|'+product_name,component,'[#'+filekey+']',None,product_name,None,'ReaderIcon',0,1,'INSTALLROOT')])
+        # List the reader under "Open with" for its book formats (per-user, HKCU). '*' creates the key
+        # on install and removes it on uninstall; the launcher passes the chosen file to the reader.
+        app_key='Software\\Classes\\Applications\\Pageink.exe'
+        add('Registry',[('OpenWithName',1,app_key,'FriendlyAppName',product_name,component),
+                        ('OpenWithCommand',1,app_key+'\\shell\\open\\command',None,'"[#'+filekey+']" "%1"',component)]
+                       +[('OpenWith'+ext[1:].upper(),1,'Software\\Classes\\'+ext+'\\OpenWithList\\Pageink.exe','*',None,component)
+                         for ext in ('.pdf','.epub','.mobi')])
 cab.commit(db);db.Commit();db.Close()
 out=root/'installers'/f'ZiziNotes-Setup-{version}-x64.exe'
 out.parent.mkdir(exist_ok=True)

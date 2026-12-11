@@ -937,6 +937,7 @@ html[data-motion=off] *,html[data-motion=off] *::before,html[data-motion=off] *:
 
 .bookTile .bookMetaRow {
     display:flex;
+    flex-wrap:wrap;
     align-items:baseline;
     justify-content:space-between;
     gap:4px;
@@ -948,4 +949,11 @@ html[data-motion=off] *,html[data-motion=off] *::before,html[data-motion=off] *:
     font-variant-numeric:tabular-nums;
     font-weight:600;
     color:var(--deep);
+    white-space:nowrap;
+}
+
+.bookFont {
+    margin-left:6px;
+    font-weight:500;
+    color:var(--sub);
 }

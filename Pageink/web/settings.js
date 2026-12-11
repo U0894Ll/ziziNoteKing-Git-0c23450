@@ -6,9 +6,15 @@ const preferences = {
     keyboardNotes: true, highlightNotes: true, markerNotes: true, inkNotes: true,
     brightness: 'system', motion: 'system', shelfSize: 'standard', customSeed: '',
     autoOcr: true, autoSai: true, customSiteUrl: '', lockX: false, lockY: false,
-    epubNoteAction: 'popup', splitEpubNotes: false,
+    epubNoteAction: 'popup', splitEpubNotes: false, lowPower: 'auto',
     lockZoom: null // A locked zoom stores the scale to restore on the next launch.
 };
+
+// Slow tablets such as the Surface Go 1: few processor threads or little memory.
+const weakDevice = (navigator.hardwareConcurrency || 8) <= 4 || (navigator.deviceMemory || 8) <= 4;
+function lowPower() {
+    return preferences.lowPower === 'on' || (preferences.lowPower !== 'off' && weakDevice);
+}
 
 function toggleRow(text, checked, change) {
     const row = el('label', 'switchRow', text);
@@ -136,6 +142,10 @@ function readingSettingsPane(section, draft, epubReader) {
     settingsSelect(section, epubReader ? '阅读工具条位置' : '批注工具条位置', [
         ['right', '右侧停靠'], ['left', '左侧停靠'], ['bottom', '底部停靠'], ['float', '底部悬浮（原位置）']
     ], draft, 'toolDock');
+    settingsSelect(section, '低配设备模式', [
+        ['auto', weakDevice ? '自动（这台设备：开启）' : '自动（这台设备：关闭）'], ['on', '开启'], ['off', '关闭']
+    ], draft, 'lowPower');
+    section.append(el('p', 'muted', '适合 Surface Go 这类平板：书页图片用更快的方式生成，少预先载入几页，跟随系统的过渡动画也一并关闭。'));
     if (!epubReader) {
         section.append(toggleRow('阅读扫描 PDF 时自动识别当前页', draft.autoOcr, on => { draft.autoOcr = on }),
             el('p', 'muted', '识别结果保存在本机。阅读 PDF 时，点顶部「OCR 与搜索」可识别整本书并搜索已识别的文字。'));

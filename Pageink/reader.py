@@ -16,15 +16,15 @@ import time
 import uuid
 import webbrowser
 from bisect import bisect_right
-from contextlib import closing
+from collections import OrderedDict
+from contextlib import closing, nullcontext
 from functools import lru_cache
-from itertools import accumulate
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from document_engine import fitz, png_bytes, render_rgb
+from document_engine import fitz, jpeg_bytes, png_bytes, render_rgb
 from app_version import PROJECT_URL, VERSION
 from PIL import Image
 from shelf import FolderShelf, choose_folder
@@ -33,9 +33,10 @@ from pdf_export import export_pdf
 import collections_store
 import epub_layout
 import epub_notes
+import file_open
 import reader_settings
 from ocr import PageIndex, needs_ocr
-from website_window import WebsiteWindow
+from website_window import WebsiteWindow, bring_to_front
 from reading_clock import ReadingClock
 from sai_psd import write_psd, fix_legacy_template
 
@@ -85,6 +86,8 @@ def initialize():
         CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT);
         CREATE TABLE IF NOT EXISTS reading_progress(book TEXT PRIMARY KEY, percent INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS epub_fonts(book TEXT PRIMARY KEY,size INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS epub_pagination(book TEXT,size INTEGER,engine TEXT NOT NULL,ends TEXT NOT NULL,
+                                                   PRIMARY KEY(book,size));
         """)
     with closing(db()) as con, con:
         collections_store.initialize(con)
@@ -150,15 +153,20 @@ def import_book(name, source, size, manual=True):
             with fitz.open(tmpname) as doc:
                 if doc.needs_pass:
                     raise ValueError("这本书受密码保护，请先提供可以直接打开的副本。")
+                ends = None
                 if doc.is_reflowable:
-                    doc.layout(width=480, height=680, fontsize=14)
-                pages = doc.page_count
+                    epub_layout.layout(doc, epub_layout.DEFAULT_SIZE)
+                    if ext == ".epub":
+                        ends = epub_layout.chapter_ends(doc)
+                pages = ends[-1] if ends else doc.page_count
                 if not pages:
                     raise ValueError("没有可读页面。")
                 toc = [row[:3] for row in doc.get_toc() if 0 < row[2] <= pages]
                 title = (doc.metadata or {}).get("title") or Path(name).stem
             os.replace(tmpname, BOOKS / (key + ext))
             con.execute("INSERT INTO books VALUES(?,?,?,?,?,0,?)", (key,title,ext,pages,json.dumps(toc),time.time() if manual else 0))
+            if ends:
+                store_ends(con, key, epub_layout.DEFAULT_SIZE, ends)
             if manual:
                 con.execute("INSERT OR IGNORE INTO manual_books VALUES(?)",(key,))
         return key
@@ -167,19 +175,41 @@ def import_book(name, source, size, manual=True):
 
 SHELF = FolderShelf(DATA,db,import_book)
 
+# Paginating a whole EPUB takes a second or more on slow tablets, so the chapter end pages for
+# each font size are measured once and kept, tagged with the MuPDF version that measured them.
+PAGINATION = "|".join(fitz.version[:2]) + "|" + epub_layout.SIGNATURE
+
+
+def stored_ends(con, key, size):
+    row = con.execute("SELECT ends FROM epub_pagination WHERE book=? AND size=? AND engine=?",
+                      (key, size, PAGINATION)).fetchone()
+    return tuple(json.loads(row[0])) if row else None
+
+
+def store_ends(con, key, size, ends):
+    con.execute("INSERT OR REPLACE INTO epub_pagination VALUES(?,?,?,?)", (key, size, PAGINATION, json.dumps(ends)))
+    return tuple(ends)
+
+
 @lru_cache(maxsize=256)
 def body_pages(key, size, total):
     path = BOOKS / (key + ".epub")
     boundary = epub_notes.endnote_start(path)
     if boundary:
+        chapter, count = boundary
         # The shelf asks for this without holding LOCK; PyMuPDF must never run on two threads.
-        with LOCK, fitz.open(path) as doc:
-            chapter, count = boundary
-            if doc.is_reflowable and doc.chapter_count == count:
-                epub_layout.layout(doc, size)
-                pages = doc.page_number_from_location((chapter, 0))
-                if 0 < pages < total:
-                    return pages
+        with LOCK, closing(db()) as con, con:
+            ends = stored_ends(con, key, size)
+            if ends is None:
+                with fitz.open(path) as doc:
+                    if not doc.is_reflowable:
+                        return total
+                    epub_layout.layout(doc, size)
+                    ends = store_ends(con, key, size, epub_layout.chapter_ends(doc))
+        if len(ends) == count:
+            pages = ends[chapter-1] if chapter else 0
+            if 0 < pages < total:
+                return pages
     return total
 
 
@@ -191,8 +221,12 @@ def shelf_snapshot():
     snapshot = SHELF.snapshot()
     with closing(db()) as con:
         saved = dict(con.execute("SELECT book,percent FROM reading_progress"))
+        fonts = dict(con.execute("SELECT book,size FROM epub_fonts"))
         for book in snapshot["books"]:
             key, page, pages = book["id"], book["page"], book["pages"]
+            if book["ext"] == ".epub":
+                # Page numbers and progress depend on the font size, so the shelf shows it too.
+                book["fontSize"] = fonts.get(key, epub_layout.DEFAULT_SIZE)
             if key in saved or page == 0:
                 book["progress"] = saved.get(key, 0)
                 continue
@@ -235,7 +269,17 @@ def epub_font(con,key):
     return row[0] if row else epub_layout.DEFAULT_SIZE
 
 
-def open_book(key, expected_font=None):
+# The last few reflowable books (EPUB, MOBI) stay open and typeset between requests: reopening
+# one lays out a whole chapter again for every page and picture shown. Only touched with LOCK held.
+TYPESET = OrderedDict()
+
+
+def open_book(key, expected_font=None, keep=True):
+    """Open a book for use in a with-statement, with LOCK held.
+
+    Reflowable books come from TYPESET and stay open afterwards; pass keep=False for a private
+    copy that may be re-typeset.
+    """
     with closing(db()) as con:
         row = con.execute("SELECT b.ext,f.size FROM books b LEFT JOIN epub_fonts f ON f.book=b.id WHERE b.id=?", (key,)).fetchone()
     if not row:
@@ -243,19 +287,35 @@ def open_book(key, expected_font=None):
     size = row["size"] or epub_layout.DEFAULT_SIZE
     if expected_font is not None and row["ext"] == ".epub" and int(expected_font) != size:
         raise ValueError("这本书的字号已在其他窗口调整，请重新打开。")
+    if keep and (key, size) in TYPESET:
+        TYPESET.move_to_end((key, size))
+        return nullcontext(TYPESET[key, size])
     doc = fitz.open(BOOKS / (key + row["ext"]))
-    if doc.is_reflowable:
-        epub_layout.layout(doc,size)
-    return doc
+    if not doc.is_reflowable:
+        return doc
+    epub_layout.layout(doc,size)
+    if not keep:
+        return doc
+    TYPESET[key, size] = doc
+    while len(TYPESET) > 2:
+        TYPESET.popitem(last=False)[1].close()
+    return nullcontext(doc)
+
+
+def forget_typeset(key):
+    for entry in [entry for entry in TYPESET if entry[0] == key]:
+        TYPESET.pop(entry).close()
 
 
 @lru_cache(maxsize=8)
 def page_layout(key):
-    # Keep dimensions and chapter offsets, never live MuPDF objects, between HTTP requests.
+    # Keep dimensions and chapter offsets between HTTP requests (called with LOCK held).
     with open_book(key) as doc:
         ends = ()
         if Path(doc.name).suffix.lower() == ".epub":
-            ends = tuple(accumulate(doc.chapter_page_count(i) for i in range(doc.chapter_count)))
+            with closing(db()) as con, con:
+                size = epub_font(con, key)
+                ends = stored_ends(con, key, size) or store_ends(con, key, size, epub_layout.chapter_ends(doc))
         if doc.is_reflowable:
             count = ends[-1] if ends else len(doc)
             if not count:
@@ -310,6 +370,22 @@ def page_data(page):
 INDEX = PageIndex(db,open_book,page_data,LOCK,DATA)
 SITES = WebsiteWindow()
 CLOCK = ReadingClock(db)
+OPENS = file_open.OpenQueue()
+INSTANCE = file_open.Instance(DATA)
+WINDOW = {"process": None}  # the desktop reader window (Windows), to bring it forward
+
+
+def open_requested(files):
+    """Import books chosen in the file manager and hand them to the reader page."""
+    results = []
+    for name in files:
+        path = Path(name)
+        try:
+            with path.open("rb") as source:
+                results.append({"id": import_book(path.name, source, path.stat().st_size), "name": path.name})
+        except Exception as error:  # report every failure on the page instead of losing it in a thread
+            results.append({"error": f"{path.name}：{error or '无法打开文件'}"})
+    OPENS.put(results)
 
 
 def psd_from_page(path, page, returned=None):
@@ -385,6 +461,8 @@ class Handler(BaseHTTPRequestHandler):
         host = f"127.0.0.1:{self.server.server_port}"
         if self.headers.get("Host") != host:
             return self.send_data({"error":"无效地址"}, code=403)
+        if route == "/api/remote-open" and self.command == "POST":
+            return self.remote_open()
         if route == "/start" and hmac.compare_digest(q.get("token",""), TOKEN):
             self.send_response(303)
             self.send_header("Set-Cookie", f"{COOKIE}={TOKEN}; HttpOnly; SameSite=Strict; Path=/")
@@ -447,9 +525,28 @@ class Handler(BaseHTTPRequestHandler):
             result.update(collections_store.extras(db))
         self.send_data(result)
 
+    def remote_open(self):
+        """A second launch (file manager "Open with") hands its books to this running reader."""
+        if not INSTANCE.authorized(self.headers.get("X-Pageink-Instance")):
+            return self.send_data({"error":"无效请求"}, code=403)
+        if not OPENS.has_window():
+            return self.send_data({"error":"阅读器窗口已关闭"}, code=409)
+        size = int(self.headers.get("Content-Length","0"))
+        if not 0 < size <= 1_000_000:
+            raise ValueError("数据大小不受支持。")
+        files = file_open.requested_files(json.loads(self.rfile.read(size)).get("files", []))
+        if files:
+            threading.Thread(target=open_requested, args=(files,), daemon=True).start()
+        process = WINDOW["process"]
+        if os.name == "nt" and process is not None:
+            bring_to_front(process.pid)
+        return self.send_data(True)
+
     def get_route(self, route, q):
         if route == "/api/clock":
             return self.send_data(CLOCK.state())
+        if route == "/api/wait-open":
+            return self.send_data(OPENS.take(25, lambda: file_open.connected(self.connection)))
         name = route.strip("/") or "index.html"
         if name in STATIC:
             return self.send_data((APP/"web"/name).read_bytes(),STATIC[name])
@@ -482,7 +579,7 @@ class Handler(BaseHTTPRequestHandler):
             with Image.open(data) as layer:
                 data = png_bytes(layer.convert("RGB"))
         elif isinstance(data, Image.Image):
-            data = png_bytes(data)
+            data = jpeg_bytes(data) if mime == "image/jpeg" else png_bytes(data)
         self.send_data(data, mime)
 
     def book_reply(self, route, q, key):
@@ -508,8 +605,8 @@ class Handler(BaseHTTPRequestHandler):
         with open_book(key,q.get("fontSize")) as doc:
             n = int(q.get("p",0))
             epub = Path(doc.name).suffix.lower() == ".epub"
-            ends = page_layout(key)[1] if epub else ()
-            if not 0 <= n < (ends[-1] if ends else len(doc)):
+            sizes, ends = page_layout(key)
+            if not 0 <= n < len(sizes):
                 raise ValueError("页码超出范围。")
             if ends:
                 # Absolute page lookup can paginate every chapter of a freshly opened EPUB.
@@ -535,7 +632,8 @@ class Handler(BaseHTTPRequestHandler):
             if q.get("edited") == "1" and path and path.exists():
                 return path, "image/png"
             zoom = min(6, max(.6,float(q.get("px",1200))/p.rect.width), 3000/max(p.rect.width,p.rect.height))
-            return render_rgb(p, zoom), "image/png"
+            # Low-power mode asks for JPEG pages, which encode much faster than PNG.
+            return render_rgb(p, zoom), ("image/jpeg" if q.get("format") == "jpeg" else "image/png")
 
     def download_pdf(self,key):
         with tempfile.TemporaryDirectory(dir=DATA) as tmp:
@@ -584,9 +682,12 @@ class Handler(BaseHTTPRequestHandler):
                 new_size = b.get("size")
                 if row["ext"] != ".epub" or new_size not in epub_layout.SIZES:
                     raise ValueError("请选择有效的 EPUB 字号。")
-                if new_size != epub_font(con,key):
-                    with open_book(key) as doc:
-                        epub_layout.resize(con,key,doc,new_size,n,page_data)
+                old_size = epub_font(con,key)
+                if new_size != old_size:
+                    with open_book(key, keep=False) as doc:
+                        ends = epub_layout.resize(con,key,doc,new_size,n,page_data,stored_ends(con,key,old_size))
+                    store_ends(con,key,new_size,ends)
+                    forget_typeset(key)
                     page_layout.cache_clear()
                 return True
             if route == "/api/position":
@@ -644,10 +745,17 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
+    files = file_open.requested_files(sys.argv[1:])
+    # "Open with" while the reader is already open: let that window show the books.
+    if files and "--test" not in sys.argv and INSTANCE.hand_off(files):
+        return
     initialize()
     threading.Thread(target=CLOCK.run,daemon=True).start()
     httpd = ThreadingHTTPServer(("127.0.0.1",0), Handler)
     httpd.last_ping = time.monotonic()
+    INSTANCE.publish(httpd.server_port)
+    if files:
+        threading.Thread(target=open_requested, args=(files,), daemon=True).start()
     url = f"http://127.0.0.1:{httpd.server_port}/start?token={TOKEN}"
     def open_browser():
         if os.name != "nt":
@@ -658,23 +766,27 @@ def main():
             subprocess.Popen([str(browser),"--app="+url])
         else:
             webbrowser.open(url)
+    def run_window(host, env=None):
+        process = subprocess.Popen([str(host),url,str(DATA/"ReaderProfile")],cwd=host.parent,env=env)
+        WINDOW["process"] = process
+        try:
+            return process.wait()
+        finally:
+            WINDOW["process"] = None
     def wait_for_client():
         if "--test" not in sys.argv:
             host = APP / "sites" / "PageinkReader.exe"
             try:
-                if os.name != "nt":
-                    result = None
-                else:
-                    result = subprocess.run([str(host),url,str(DATA/"ReaderProfile")],cwd=host.parent)
-                if result is not None and result.returncode == 3:
+                result = None if os.name != "nt" else run_window(host)
+                if result == 3:
                     # Some display drivers lose the rendering process. Retry the same desktop UI in software.
                     env = dict(os.environ)
                     env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = (
                         env.get("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS","") + " --disable-gpu").strip()
-                    result = subprocess.run([str(host),url,str(DATA/"ReaderProfile")],cwd=host.parent,env=env)
+                    result = run_window(host, env)
             except OSError:
                 result = None
-            if result is not None and result.returncode == 0:
+            if result == 0:
                 httpd.shutdown()
                 return
             open_browser()
@@ -685,7 +797,10 @@ def main():
     if "--test" in sys.argv:
         print(url,flush=True)
     threading.Thread(target=wait_for_client, daemon=True).start()
-    httpd.serve_forever()
+    try:
+        httpd.serve_forever()
+    finally:
+        INSTANCE.withdraw()
 
 
 if __name__ == "__main__":

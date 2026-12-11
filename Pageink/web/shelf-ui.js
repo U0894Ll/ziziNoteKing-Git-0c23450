@@ -57,7 +57,8 @@ function drawShelf(){
     if(featured){
         $('#featureTitle').textContent=featured.title;showFeatureCover(featured);
         $('#featureLabel').textContent=featured.page?'继续阅读':'最近加入';
-        $('#featureMeta').textContent=featured.ext.slice(1).toUpperCase()+'　·　'+(featured.page?'上次读到第 '+(featured.page+1)+' 页':'共 '+featured.pages+' 页');
+        $('#featureMeta').textContent=featured.ext.slice(1).toUpperCase()+'　·　'+(featured.page?'上次读到第 '+(featured.page+1)+' 页':'共 '+featured.pages+' 页')
+            +(featured.fontSize?'　·　字号 '+featured.fontSize:'');
         const resume=$('#resume');resume.textContent=featured.page?'继续阅读':'开始阅读';resume.insertAdjacentHTML('beforeend',icon('right'));resume.onclick=action(()=>openBook(featured.id));
     }
     drawGroups(groups);
@@ -75,7 +76,13 @@ function drawShelf(){
             percent=Math.floor(100*(book.page+1)/book.pages);
         }
         const progress=el('span','bookProgress',percent==null?'注释中':percent+'%');
-        progress.setAttribute('aria-label','阅读进度 '+progress.textContent);
+        let spoken='阅读进度 '+progress.textContent;
+        if(book.fontSize){
+            // EPUB page numbers change with the font size; show which size this progress belongs to.
+            progress.append(el('span','bookFont','字号 '+book.fontSize));
+            spoken+='，字号 '+book.fontSize;
+        }
+        progress.setAttribute('aria-label',spoken);
         meta.append(el('span','',book.ext.slice(1).toUpperCase()+'  ·  '+book.pages+' 页'),progress);
         jacket.append(image);card.append(jacket,el('strong','',book.title),meta);grid.append(groupableBook(card,book));
     }
@@ -154,6 +161,23 @@ async function start(){
     if (preferences.lockZoom) state.zoom = preferences.lockZoom;
     applyAppearance();applyToolDock();applyToolsMenu();lastMode=r.lastMode||'read';
     await library();startClock();await request('/api/ping');setInterval(()=>request('/api/ping').catch(()=>{}),20000);
+    watchOpenRequests();
+}
+// Books chosen with the file manager's "Open with" arrive here, at launch or while the reader is open.
+async function watchOpenRequests(){
+    for(;;){
+        let items;
+        try{items=await request('/api/wait-open')}
+        catch{await new Promise(resolve=>setTimeout(resolve,3000));continue}
+        for(const item of items)if(item.error)say(item.error);
+        const books=items.filter(item=>item.id);
+        if(!books.length)continue;
+        closeDialog();state.tab='toc';
+        await action(async()=>{
+            await openBook(books[0].id);
+            say(books.length>1?'已加入书架 '+books.length+' 本，正在显示第一本':'已打开 '+books[0].name);
+        })();
+    }
 }
 action(start)();
 

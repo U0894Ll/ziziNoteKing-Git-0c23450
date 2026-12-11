@@ -6,6 +6,8 @@ import json
 
 DEFAULT_SIZE = 14
 SIZES = (10, 12, 14, 16, 18, 20, 24, 28, 32)
+# Stored page counts are only valid for this typesetting box: change it whenever layout() changes.
+SIGNATURE = "480x680@14"
 
 
 def layout(doc, size):
@@ -78,10 +80,11 @@ def reproject(mark, text, glyphs):
     mark['continuations'] = parts[1:]
 
 
-def resize(con, key, doc, new_size, current, read_page):
+def resize(con, key, doc, new_size, current, read_page, old_ends=None):
+    """Re-typeset at new_size and move marks and the reading position along. Returns the new chapter ends."""
     if not doc.is_reflowable:
         raise ValueError('这本书使用固定版式，请使用页面缩放。')
-    old_ends = chapter_ends(doc)
+    old_ends = old_ends or chapter_ends(doc)
     marks = [json.loads(row[0]) for row in con.execute('SELECT body FROM marks WHERE book=?', (key,))]
     bookmarks = {m['page'] for m in marks if m['kind']=='bookmark'} | {current}
     positions = {n: doc.make_bookmark(location(old_ends,n)) for n in bookmarks}
@@ -119,3 +122,4 @@ def resize(con, key, doc, new_size, current, read_page):
     con.execute('UPDATE books SET pages=?,page=?,toc=? WHERE id=?',
                 (ends[-1],positions[current],json.dumps(toc,ensure_ascii=False),key))
     con.execute('INSERT OR REPLACE INTO epub_fonts(book,size) VALUES(?,?)',(key,new_size))
+    return ends

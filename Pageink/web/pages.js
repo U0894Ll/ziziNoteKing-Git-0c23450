@@ -77,12 +77,15 @@ function markActive(s){
     state.page=s.page;state.meta=s.meta;updateStatus();storePosition();autoRecognize(s);
 }
 function desiredPixels(s){
-    const px=s.node.clientWidth*Math.max(1.6,window.devicePixelRatio||1);
+    const ratio=window.devicePixelRatio||1;
+    // Low-power mode renders at the screen's own density instead of oversampling, with a lower ceiling.
+    if(lowPower())return Math.min(2000,Math.max(640,Math.ceil(s.node.clientWidth*ratio/160)*160));
+    const px=s.node.clientWidth*Math.max(1.6,ratio);
     return Math.min(3000,Math.max(650,Math.ceil(px/320)*320));
 }
 async function loadImage(s,meta,px){
     const sequence=++s.imageSequence;
-    const base='/api/image?id='+s.book+'&p='+s.page+'&px='+px+s.fontQuery;
+    const base='/api/image?id='+s.book+'&p='+s.page+'&px='+px+s.fontQuery+(lowPower()?'&format=jpeg':'');
     const edited=Boolean(meta.sai&&state.showEdited);
     const fetchImage=async(useEdit)=>{
         const path = useEdit ? base+'&edited=1&v='+meta.sai : base+'&edited=0';
@@ -226,7 +229,9 @@ function visibleWindow(){
     const r=viewport.getBoundingClientRect();
     const top=r.top-pageFlow.node.getBoundingClientRect().top;
     const selected=scrollTarget??flowIndexAt(top+Math.min(160,r.height*.28));
-    const lo=flowIndexAt(top-r.height*.8),hi=flowIndexAt(top+r.height*1.8);
+    // Pages just outside the screen load ahead of time; low-power mode keeps fewer of them.
+    const [before,after]=lowPower()?[.3,1.1]:[.8,1.8];
+    const lo=flowIndexAt(top-r.height*before),hi=flowIndexAt(top+r.height*after);
     const keep=new Set();
     for(let i=lo;i<=hi;i++)keep.add(i);
     if(heldPointer===null&&!draft&&!touches.size&&!selection&&!$('#dialog').open)

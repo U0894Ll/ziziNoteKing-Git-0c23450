@@ -8,7 +8,7 @@ function applyAppearance(){
     const root=document.documentElement;
     const dark=preferences.brightness==='dark'||(preferences.brightness==='system'&&darkMedia.matches);
     root.dataset.brightness=dark?'dark':'light';
-    root.dataset.motion=(preferences.motion==='off'||(preferences.motion==='system'&&reduceMedia.matches))?'off':'on';
+    root.dataset.motion=(preferences.motion==='off'||(preferences.motion==='system'&&(reduceMedia.matches||lowPower())))?'off':'on';
     root.dataset.density=preferences.shelfSize;
     const seed=/^#[0-9a-f]{6}$/i.test(preferences.customSeed)?preferences.customSeed:seeds[state.theme]||seeds.iris;
     const [r,g,b]=[1,3,5].map(i=>parseInt(seed.slice(i,i+2),16)/255);

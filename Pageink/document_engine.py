@@ -21,6 +21,13 @@ def render_rgb(page, zoom=2):
     return Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
 
 
+def jpeg_bytes(image):
+    # About six times faster to encode than PNG; full colour resolution keeps text edges clean.
+    buffer = io.BytesIO()
+    image.save(buffer, format="JPEG", quality=88, subsampling=0)
+    return buffer.getvalue()
+
+
 def png_bytes(image):
     # Level 3 encodes faster than Pillow's default 6 and stays close to MuPDF's own PNG size.
     buffer = io.BytesIO()

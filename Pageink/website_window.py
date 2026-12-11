@@ -6,6 +6,22 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 
+def bring_to_front(pid):
+    """Restore and raise the visible top-level window of a process (Windows only)."""
+    from ctypes import wintypes
+    user=ctypes.windll.user32
+    @ctypes.WINFUNCTYPE(wintypes.BOOL,wintypes.HWND,wintypes.LPARAM)
+    def visit(hwnd,_):
+        owner=wintypes.DWORD()
+        user.GetWindowThreadProcessId(hwnd,ctypes.byref(owner))
+        if owner.value==pid and user.IsWindowVisible(hwnd):
+            if user.IsIconic(hwnd):user.ShowWindow(hwnd,9)
+            user.SetForegroundWindow(hwnd)
+            return False
+        return True
+    user.EnumWindows(visit,0)
+
+
 class WebsiteWindow:
     def __init__(self):
         self.lock=threading.Lock()
@@ -21,18 +37,7 @@ class WebsiteWindow:
         args=[str(path),url,str(data.resolve()),"dark" if brightness=="dark" else "light",accent]
         with self.lock:
             if self.process is not None and self.process.poll() is None and self.args==args:
-                from ctypes import wintypes
-                user=ctypes.windll.user32
-                @ctypes.WINFUNCTYPE(wintypes.BOOL,wintypes.HWND,wintypes.LPARAM)
-                def visit(hwnd,_):
-                    pid=wintypes.DWORD()
-                    user.GetWindowThreadProcessId(hwnd,ctypes.byref(pid))
-                    if pid.value==self.process.pid and user.IsWindowVisible(hwnd):
-                        if user.IsIconic(hwnd):user.ShowWindow(hwnd,9)
-                        user.SetForegroundWindow(hwnd)
-                        return False
-                    return True
-                user.EnumWindows(visit,0)
+                bring_to_front(self.process.pid)
                 return
             self.process=subprocess.Popen(args,cwd=path.parent)
             self.args=args
