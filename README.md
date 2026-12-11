@@ -39,7 +39,7 @@
 ### 构建安装包
 推送到 main 后，GitHub Actions 会自动打包 Windows 安装包和 Linux deb，连同对应源码发布到 Release 页面。
 
-在 Windows 上手动打包：用 Python 3.12 依次运行 `tools/build-windows.ps1`、`tools/prepare-windows-runtime.ps1`，再执行 `py -3.12 packaging/build_windows.py --runtime .build/runtime`。安装包会生成在 installers 目录中。发布安装包时同时提供对应源码。
+在 Windows 上手动打包：双击项目文件夹里的「一键打包Windows安装包.bat」，它会自动安装缺少的 Python 3.12，并依次运行 `tools/build-windows.ps1`、`tools/prepare-windows-runtime.ps1` 和 `packaging/build_windows.py`。安装包会生成在 installers 目录中。发布安装包时同时提供对应源码。
 
 
 ### Debian / Ubuntu 运行

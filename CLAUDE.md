@@ -26,7 +26,7 @@
 - OCR：`ocr.py`；Windows 用 `ocr_engine.cs`（系统 OCR），Linux 用 Tesseract（`linux_desktop.py`）。
 - Windows 专用：`Pageink/sites/*.cs`（WebView2 窗口外壳）、`launcher.cs`、`start.pyw`、`website_window.py`。
 - 版本号：`Pageink/app_version.py` 的 `VERSION` 与 `PACKAGE_REVISION`。以往每加一个功能就升 `VERSION`。版本号没变时推送，Actions 会覆盖同一个 Release 里的文件。
-- Windows 打包：`tools/build-windows.ps1` 编译 C# 窗口程序，`tools/prepare-windows-runtime.ps1` 准备随附的 Python（并改写 `packaging/SOURCES.txt` 的版本），`packaging/build_windows.py` 生成 exe。这三个 ps1/py 只在 Windows 上运行；ps1 文件保持纯 ASCII。
+- Windows 打包：`tools/build-windows.ps1` 编译 C# 窗口程序，`tools/prepare-windows-runtime.ps1` 准备随附的 Python（并改写 `packaging/SOURCES.txt` 的版本），`packaging/build_windows.py` 生成 exe。这三个 ps1/py 只在 Windows 上运行；ps1 文件保持纯 ASCII。用户在 Windows 上双击根目录的 `一键打包Windows安装包.bat`（调用 `tools/windows-oneclick.ps1`，带中文提示，必须用带 BOM 的 UTF-8 保存）即可依次完成这三步。
 
 ## 改代码时要注意
 
