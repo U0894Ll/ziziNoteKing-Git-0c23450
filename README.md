@@ -37,7 +37,9 @@
 见release页
 
 ### 构建安装包
-先运行上述 Windows 构建脚本。准备含 PyMuPDF、Pillow 及各自许可证的 Windows x64 Python 嵌入式运行时，使用 Python 3.12 执行 py -3.12 packaging/build_windows.py --runtime PATH。安装包会生成在 installers 目录中。发布安装包时同时提供对应源码。
+推送到 main 后，GitHub Actions 会自动打包 Windows 安装包和 Linux deb，连同对应源码发布到 Release 页面。
+
+在 Windows 上手动打包：用 Python 3.12 依次运行 `tools/build-windows.ps1`、`tools/prepare-windows-runtime.ps1`，再执行 `py -3.12 packaging/build_windows.py --runtime .build/runtime`。安装包会生成在 installers 目录中。发布安装包时同时提供对应源码。
 
 
 ### Debian / Ubuntu 运行

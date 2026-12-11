@@ -1,0 +1,79 @@
+# 每次推送到 main（或在 Actions 页面手动运行）时，自动打包 Windows 安装包和 Linux deb，
+# 并放到当前版本号（Pageink/app_version.py）对应的 Release 页面。版本号没变时，覆盖那个 Release 里的文件。
+name: 打包安装包
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-installers
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    name: Windows 安装包
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12' # 生成 MSI 用的 msilib 在 Python 3.13 被移除
+      - name: 编译窗口程序和文字识别
+        shell: pwsh
+        run: ./tools/build-windows.ps1
+      - name: 准备随附的 Python
+        shell: pwsh
+        run: ./tools/prepare-windows-runtime.ps1
+      - name: 生成安装包
+        shell: pwsh
+        run: python packaging/build_windows.py --runtime .build/runtime
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: installers/*.exe
+          if-no-files-found: error
+
+  linux:
+    name: Linux deb
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 生成 deb
+        run: python3 tools/build_deb.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: installers/*.deb
+          if-no-files-found: error
+
+  release:
+    name: 发布到 Release
+    needs: [windows, linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: built
+          merge-multiple: true
+      - name: 上传安装包和对应源码
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(python3 -c "import runpy; print(runpy.run_path('Pageink/app_version.py')['VERSION'])")
+          mkdir dist
+          cp built/*.exe "dist/ziziNoteKing-Setup-$version-x64.exe"
+          cp built/*.deb "dist/ziziNoteKing-Setup-$version-Linux.deb"
+          # AGPL: the source matching these installers.
+          git archive --format=zip --prefix="ziziNoteKing-$version/" -o "dist/ziziNoteKing-$version-source.zip" HEAD
+          if gh release view "$version" > /dev/null 2>&1; then
+            gh release upload "$version" dist/* --clobber
+          else
+            git log -1 --format=%B | grep -v '^Co-Authored-By:' > notes.md
+            gh release create "$version" dist/* --title "ziziNoteKing $version" --notes-file notes.md --target "$GITHUB_SHA"
+          fi

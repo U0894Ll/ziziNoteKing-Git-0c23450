@@ -10,7 +10,10 @@
 3. 在项目根目录运行 `python3 tools/build_deb.py` 打包，并告诉用户 deb 的完整路径：
    `/home/liu/Documents/GitHub/ziziNoteKing-Git-0c23450/installers/pageink_<VERSION>-<PACKAGE_REVISION>_all.deb`
    用户不想再去 GitHub 手动下载安装包。
-4. Windows 的 exe 安装包无法在这台 Linux 电脑上生成（需要 Windows 自带的 csc.exe、Python 的 msilib 和 WebView2 SDK），要明确告诉用户，不要悄悄跳过。
+4. Windows 的 exe 安装包无法在这台 Linux 电脑上生成（需要 Windows 自带的 csc.exe、Python 的 msilib 和 WebView2 SDK）。
+   它由 GitHub Actions（`.github/workflows/build.yml`）在用户推送到 main 后自动打包，连同 deb 和源码发布到对应版本号的 Release（标签就是版本号，如 `1.2.8`）。
+   用户推送、Actions 跑完后，运行 `python3 tools/collect_installers.py`，把 exe 和 deb 放进
+   `/home/liu/Documents/GitHub/ziziNoteKing-Git-0c23450/installers/滋滋笔记大王-<VERSION>/`。exe 还没出来时要明确告诉用户，不要悄悄跳过。
 
 `installers/`、`.build/`、`__pycache__/` 都在 `.gitignore` 里，不会进仓库。
 
@@ -22,7 +25,8 @@
 - SAI 2：`sai_psd.py` 把一页做成两层 PSD，`sai_view.py` 调整 SAI 窗口；Linux 下用 `xdg-open` 交给系统默认 PSD 应用。
 - OCR：`ocr.py`；Windows 用 `ocr_engine.cs`（系统 OCR），Linux 用 Tesseract（`linux_desktop.py`）。
 - Windows 专用：`Pageink/sites/*.cs`（WebView2 窗口外壳）、`launcher.cs`、`start.pyw`、`website_window.py`。
-- 版本号：`Pageink/app_version.py` 的 `VERSION` 与 `PACKAGE_REVISION`。以往每加一个功能就升 `VERSION`。
+- 版本号：`Pageink/app_version.py` 的 `VERSION` 与 `PACKAGE_REVISION`。以往每加一个功能就升 `VERSION`。版本号没变时推送，Actions 会覆盖同一个 Release 里的文件。
+- Windows 打包：`tools/build-windows.ps1` 编译 C# 窗口程序，`tools/prepare-windows-runtime.ps1` 准备随附的 Python（并改写 `packaging/SOURCES.txt` 的版本），`packaging/build_windows.py` 生成 exe。这三个 ps1/py 只在 Windows 上运行；ps1 文件保持纯 ASCII。
 
 ## 改代码时要注意
 
