@@ -3,17 +3,23 @@
 主打手写笔记的本地阅读器：PDF / EPUB / MOBI 阅读、高亮与手写批注、调用 SAI 2 在页面上写字、OCR 搜索。
 项目最初由 GPT 6.2 制作，2026-12-09 起由 Claude 接手，以 vibe coding 方式继续开发。用户用中文交流，说明尽量少用术语。
 
+开发电脑：2026-12-16 起在 Windows 上开发，项目在 `D:\Game\ziziNoteKing-Git-0c23450`，用户用 GitHub Desktop 推送。
+之前在 Linux 上开发（`/home/liu/Documents/GitHub/ziziNoteKing-Git-0c23450`），下面两边的做法都写了，按当前电脑选。
+
 ## 每次完成用户的要求后
 
-1. 提交 git commit（中文提交信息，沿用历史风格，例如「更新至 1.2.5：B 键切换鼠标与 EPUB 注释索引」）。
-2. 提醒用户把这次提交同步（推送）到 GitHub。推送由用户自己完成。
-3. 在项目根目录运行 `python3 tools/build_deb.py` 打包，并告诉用户 deb 的完整路径：
-   `/home/liu/Documents/GitHub/ziziNoteKing-Git-0c23450/installers/pageink_<VERSION>-<PACKAGE_REVISION>_all.deb`
+1. 直接在 main 上提交 git commit（中文提交信息，沿用历史风格，例如「更新至 1.2.5：B 键切换鼠标与 EPUB 注释索引」）。
+2. 提醒用户把这次提交同步（推送）到 GitHub。推送由用户自己完成（Windows 上在 GitHub Desktop 里点「Push origin」）。
+3. 在项目根目录运行 `python tools/build_deb.py`（Linux 上是 `python3`）打包，并告诉用户 deb 的完整路径：
+   - Windows：`D:\Game\ziziNoteKing-Git-0c23450\installers\pageink_<VERSION>-<PACKAGE_REVISION>_all.deb`
+   - Linux：`/home/liu/Documents/GitHub/ziziNoteKing-Git-0c23450/installers/pageink_<VERSION>-<PACKAGE_REVISION>_all.deb`
    用户不想再去 GitHub 手动下载安装包。
-4. Windows 的 exe 安装包无法在这台 Linux 电脑上生成（需要 Windows 自带的 csc.exe、Python 的 msilib 和 WebView2 SDK）。
-   它由 GitHub Actions（`.github/workflows/build.yml`）在用户推送到 main 后自动打包，连同 deb 和源码发布到对应版本号的 Release（标签就是版本号，如 `1.2.8`）。
-   用户推送、Actions 跑完后，运行 `python3 tools/collect_installers.py`，把 exe 和 deb 放进
-   `/home/liu/Documents/GitHub/ziziNoteKing-Git-0c23450/installers/滋滋笔记大王-<VERSION>/`。exe 还没出来时要明确告诉用户，不要悄悄跳过。
+4. Windows 的 exe 安装包由 GitHub Actions（`.github/workflows/build.yml`）在用户推送到 main 后自动打包，连同 deb 和源码发布到对应版本号的 Release（标签就是版本号，如 `1.2.8`）。
+   用户推送、Actions 跑完后，运行 `python tools/collect_installers.py`，把 exe 和 deb 放进
+   `installers/滋滋笔记大王-<VERSION>/`（在项目文件夹里）。exe 还没出来时要明确告诉用户，不要悄悄跳过。
+   Windows 本机也能打 exe，但 `packaging/build_windows.py` 用到的 msilib 在 Python 3.13 被移除，必须用 Python 3.12；
+   这台电脑目前只有 3.13，所以暂时靠 Actions。GitHub 上的分支 `tools/windows-oneclick-build`（还没合并进 main）
+   有一键打包脚本，会用 winget 自动装 Python 3.12，需要本机打包时可以先合并它。
 
 `installers/`、`.build/`、`__pycache__/` 都在 `.gitignore` 里，不会进仓库。
 
@@ -43,7 +49,25 @@
 
 ## 本地运行与测试
 
+Windows（当前电脑）：
+
+- `python` 是 Python 3.13（装在 `D:\Software\DDD`），已装 PyMuPDF 2.0 和 Pillow 13，可以直接从源码运行。没有 `python3` 命令。
+- `Pageink/ocr_engine.exe`、`Pageink/sites/*.exe` 和 WebView2 的 dll 不进仓库（`.gitignore` 忽略 `*.exe`、`*.dll`）。
+  从源码运行前先在项目根目录执行 `powershell -NoProfile -ExecutionPolicy Bypass -File tools\build-windows.ps1` 编译它们（不需要 Python，WebView2 SDK 已缓存在 `.build/webview2`）。改了任何 `.cs` 文件都要重新编译。
+- 开发调试：PowerShell 里 `$env:PAGEINK_DATA="<临时目录>"; python Pageink/reader.py --test`，会打印带令牌的地址，用浏览器打开即可。用户真实的书架数据在 `%LOCALAPPDATA%\Pageink`，不要动。
+- 语法检查（不会生成 `__pycache__`）：`python -B -c "import glob; [compile(open(f,encoding='utf-8').read(), f, 'exec') for f in glob.glob('Pageink/*.py')]"`。
+
+Linux：
+
 - 运行依赖：`sudo apt install python3-fitz python3-pil tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng xdg-utils zenity`（装 deb 时 apt 会自动带上）。
-- 开发调试：`PAGEINK_DATA=<临时目录> python3 Pageink/reader.py --test` 会打印带令牌的地址，用浏览器打开即可，不会动到用户真实的书架数据（默认在 `~/.local/share/pageink`）。
-- 文本文件统一用 LF 换行（见 `.gitattributes`），不要写回 CRLF。
+- 开发调试：`PAGEINK_DATA=<临时目录> python3 Pageink/reader.py --test`。用户真实的书架数据默认在 `~/.local/share/pageink`。
 - 改完 Python 至少跑一次 `python3 -m py_compile Pageink/*.py`，之后删掉生成的 `__pycache__`。
+
+两边通用：
+
+- 文本文件统一用 LF 换行（见 `.gitattributes`），不要写回 CRLF。
+
+## 已知问题
+
+- Windows 的 OCR 辅助程序会启动即崩溃（2026-12-16 发现，从初始提交起就有）：`build-windows.ps1` 把 `ocr_engine.cs` 编译成无控制台的 winexe，
+  而它第一行设置 `Console.OutputEncoding`，没有控制台时抛出「句柄无效」。改编译成 `/target:exe`（Python 调用时已带 `CREATE_NO_WINDOW`，不会弹黑窗）实测可正常识别。
