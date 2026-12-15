@@ -46,6 +46,9 @@
 - 撤销与重做：`saveMark` 传同一个 `group` 的修改（如橡皮擦一次划过的多笔）会作为一步撤销；`state.future` 是重做栈，任何新的批注修改都会清空它。
 - 打包只收 `Pageink/*.py`、`Pageink/web/*` 和指定文件。新增子文件夹或其他类型的文件，要同步修改 `tools/build_deb.py` 和 `packaging/build_windows.py`。
 - Linux 与 Windows 两条路径都要顾及，Windows 专有调用（`ctypes.windll`、`.exe`）要放在 `os.name == "nt"` 分支里。
+- `ocr_engine.exe` 必须编译成控制台程序（`build-windows.ps1` 里给它传 `'exe'`）：它要设置 `Console.OutputEncoding`，
+  编成无控制台的 winexe 会启动即崩溃（1.2.9 及以前的 Windows 版 OCR 都因此失效）。`ocr.py` 调用时带 `CREATE_NO_WINDOW`，不会弹黑窗。
+- 测试 Windows OCR：把一页渲染成图片，再做成只有图片的 PDF 导入，调用 `/api/ocr-page`。自带教程有文字层，不会触发 OCR。
 
 ## 本地运行与测试
 
@@ -66,8 +69,3 @@ Linux：
 两边通用：
 
 - 文本文件统一用 LF 换行（见 `.gitattributes`），不要写回 CRLF。
-
-## 已知问题
-
-- Windows 的 OCR 辅助程序会启动即崩溃（2026-12-16 发现，从初始提交起就有）：`build-windows.ps1` 把 `ocr_engine.cs` 编译成无控制台的 winexe，
-  而它第一行设置 `Console.OutputEncoding`，没有控制台时抛出「句柄无效」。改编译成 `/target:exe`（Python 调用时已带 `CREATE_NO_WINDOW`，不会弹黑窗）实测可正常识别。

@@ -4,8 +4,8 @@ $app = (Resolve-Path (Join-Path $PSScriptRoot '../Pageink')).Path
 $sites = Join-Path $app 'sites'
 $framework = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319'
 $csc = Join-Path $framework 'csc.exe'
-function Compile([string[]]$Options) {
-    & $csc /nologo /target:winexe /platform:x64 /codepage:65001 @Options
+function Compile([string[]]$Options, [string]$Target = 'winexe') {
+    & $csc /nologo /target:$Target /platform:x64 /codepage:65001 @Options
     if ($LASTEXITCODE -ne 0) { throw 'C# compilation failed' }
 }
 $metadata = Join-Path $env:WINDIR 'System32/WinMetadata'
@@ -35,7 +35,9 @@ if (!$InkAssembly -and (Get-Command Install-WindowsFeature -ErrorAction Silently
 if (!$InkAssembly) { throw 'Microsoft.Ink.dll not found; pass -InkAssembly with its path' }
 Write-Host "Microsoft.Ink: $InkAssembly"
 $refs = 'Foundation','Graphics','Media','Storage','Globalization' | ForEach-Object { "/reference:$metadata\Windows.$_.winmd" }
-Compile (@("/out:$app\ocr_engine.exe","/reference:$framework\System.Runtime.dll","/reference:System.Web.Extensions.dll","/reference:$framework\System.Runtime.WindowsRuntime.dll") + $refs + "$app\ocr_engine.cs")
+# The OCR helper must be a console program: it sets Console.OutputEncoding, which throws without a
+# console. ocr.py starts it with CREATE_NO_WINDOW, so no console window appears.
+Compile (@("/out:$app\ocr_engine.exe","/reference:$framework\System.Runtime.dll","/reference:System.Web.Extensions.dll","/reference:$framework\System.Runtime.WindowsRuntime.dll") + $refs + "$app\ocr_engine.cs") 'exe'
 if (!$SdkDirectory) {
     $SdkDirectory = Join-Path $PSScriptRoot '../.build/webview2'
     if (!(Test-Path "$SdkDirectory/lib/net45/Microsoft.Web.WebView2.Core.dll")) {
