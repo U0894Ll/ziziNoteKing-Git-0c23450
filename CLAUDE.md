@@ -37,6 +37,7 @@
 - 文件管理器「打开方式」：`launcher.cs` 把文件路径传给 `start.pyw`，`file_open.py` 负责导入、交给已打开的窗口（`instance.json` + `/api/remote-open`），页面用 `/api/wait-open` 长轮询接收。
 - 新增前端文件：要同时加进 `reader.py` 的 `STATIC` 白名单和 `web/index.html`，否则会 404。
 - 新增批注类型或工具模式：`reader.py` 的 `/api/mark` 和 `reader_settings.save_settings` 里各有一份白名单。
+- 撤销与重做：`saveMark` 传同一个 `group` 的修改（如橡皮擦一次划过的多笔）会作为一步撤销；`state.future` 是重做栈，任何新的批注修改都会清空它。
 - 打包只收 `Pageink/*.py`、`Pageink/web/*` 和指定文件。新增子文件夹或其他类型的文件，要同步修改 `tools/build_deb.py` 和 `packaging/build_windows.py`。
 - Linux 与 Windows 两条路径都要顾及，Windows 专有调用（`ctypes.windll`、`.exe`）要放在 `os.name == "nt"` 分支里。
 

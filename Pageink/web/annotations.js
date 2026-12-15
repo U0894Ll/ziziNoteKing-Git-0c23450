@@ -16,8 +16,11 @@ function applyMarkEdit(marks, edit) {
     return previous;
 }
 
+// Edits sharing a group (one eraser swipe) are undone and redone together.
 function rememberEdit(previous, edit) {
-    if (edit.recordUndo) state.history.push({ previous, next: edit.remove ? null : edit.mark });
+    if (!edit.recordUndo) return;
+    state.history.push({ previous, next: edit.remove ? null : edit.mark, group: edit.group });
+    if (!edit.redoing) state.future = [];
 }
 
 async function recoverMarks(edit) {
@@ -33,6 +36,7 @@ async function recoverMarks(edit) {
     if (book !== state.book) return;
     if (confirmed) book.marks = confirmed;
     state.history = [];
+    state.future = [];
     // Later strokes are already visible, but their requests are still queued behind this one.
     for (const later of queuedEdits.slice(1)) {
         if (later.book !== book) continue;
@@ -45,9 +49,9 @@ async function recoverMarks(edit) {
     for (const surface of mountedPages.values()) renderMarks(surface);
 }
 
-function saveMark(mark, { remove = false, recordUndo = true, inkPreview } = {}) {
+function saveMark(mark, { remove = false, recordUndo = true, inkPreview, group, redoing = false } = {}) {
     const book = state.book;
-    const edit = { book, mark, remove, recordUndo };
+    const edit = { book, mark, remove, recordUndo, group, redoing };
     edit.previous = applyMarkEdit(book.marks, edit);
     if (remove && !edit.previous) return Promise.resolve();
     rememberEdit(edit.previous, edit);
@@ -77,13 +81,30 @@ function addMark(properties, inkPreview) {
 
 async function undo() {
     await pendingMarkWrites;
-    const edit = state.history.pop();
-    if (!edit) return;
-    await saveMark(edit.previous || edit.next, { remove: !edit.previous, recordUndo: false });
-    say('已撤销');
+    const last = state.history.at(-1);
+    if (!last) return;
+    const steps = [];
+    do steps.push(state.history.pop());
+    while (last.group && state.history.at(-1)?.group === last.group);
+    for (const edit of steps) await saveMark(edit.previous || edit.next, { remove: !edit.previous, recordUndo: false });
+    (state.future ||= []).push(steps);
+    updateStatus();
+    say(steps.length > 1 ? '已撤销 ' + steps.length + ' 处' : '已撤销');
+}
+
+async function redo() {
+    await pendingMarkWrites;
+    const steps = state.future?.pop();
+    if (!steps) return;
+    for (const edit of [...steps].reverse()) {
+        await saveMark(edit.next || edit.previous, { remove: !edit.next, group: edit.group, redoing: true });
+    }
+    updateStatus();
+    say('已重做');
 }
 
 $('#undo').onclick = action(undo);
+$('#redo').onclick = action(redo);
 async function toggleBookmark(page = state.page) {
     const book = state.book;
     const bookmark = book.marks.find(mark => mark.page === page && mark.kind === 'bookmark');

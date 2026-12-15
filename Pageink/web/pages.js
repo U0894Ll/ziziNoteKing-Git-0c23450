@@ -261,6 +261,7 @@ function createSlot(n,size){
 }
 async function jump(index,force=false,altRequest=null){
     if(!altRequest)cancelAltTurns();
+    stopHandGlide();
     const book=state.book;
     if(!book)return;
     const token=++state.version;

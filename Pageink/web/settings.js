@@ -134,7 +134,7 @@ function readingSettingsPane(section, draft, epubReader) {
     paging.append(el('label', '', '阅读布局'), choices, wheel,
         toggleRow('用左右方向键翻页', draft.arrowTurns, on => { draft.arrowTurns = on }), help);
     showLayout(draft.layout);
-    paging.append(el('p', 'muted', '按住空格并拖动可平移书页，松开后返回原工具。单按 Alt 翻到下一页。'));
+    paging.append(el('p', 'muted', '按住空格并拖动可平移书页，松开后返回原工具；按住鼠标滚轮拖动也可以平移。快速甩一下，书页会继续滑行。单按 Alt 翻到下一页。'));
     section.append(paging);
     if (!epubReader) section.append(toggleRow('PDF 双页并排阅读', draft.pdfSpread, on => { draft.pdfSpread = on; showLayout(draft.layout) }));
     section.append(toggleRow('数位笔划过文字时自动高亮', draft.penSnap, on => { draft.penSnap=on }));
@@ -171,7 +171,8 @@ function handwritingSettingsPane(section, draft, drawing) {
         ['read', '阅读'], ['hand', '抓手'], ['highlight', '荧光笔'], ['ink', '手写']
     ], draft, 'startMode');
     section.append(toggleRow('允许手指书写', drawing.fingerInk, on => { drawing.fingerInk = on }),
-        toggleRow('荧光笔始终自由划线', drawing.free, on => { drawing.free = on }));
+        toggleRow('荧光笔始终自由划线', drawing.free, on => { drawing.free = on }),
+        el('p', 'muted', '把数位笔翻过来用橡皮擦那一端，划过的笔迹直接擦掉，不用切换工具；橡皮擦工具也能一笔划掉多处，撤销时一起恢复。Ctrl+Z 撤销，Ctrl+Y 重做。'));
     syncToolsMenu();
 }
 

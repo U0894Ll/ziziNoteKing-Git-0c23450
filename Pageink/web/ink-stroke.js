@@ -1,10 +1,14 @@
 'use strict';
 
 // Keep the live stroke incremental. Completed path chunks are never serialized again.
+// Samples are joined with quadratic curves through their midpoints, so fast strokes and
+// low-rate tablets draw round curves instead of visible corners.
 function makeInkStroke(mark, meta) {
     const group = svg('g', {fill: 'none', stroke: mark.color, 'stroke-linecap': 'round', 'stroke-linejoin': 'round'});
     const baseWidth = mark.size * meta.width / 600;
-    let consumed = 0, previous, startDot, path, commands, lastBand, segments;
+    const widthOf = band => baseWidth * (.3 + .7 * band / 32);
+    // joint: where the drawn curve ends, halfway between the last two samples.
+    let consumed = 0, previous, joint, startDot, path, commands, lastBand, segments, tail, ahead;
 
     function append() {
         while (consumed < mark.points.length) {
@@ -14,26 +18,47 @@ function makeInkStroke(mark, meta) {
             if (!previous) {
                 startDot = svg('circle', {cx:x, cy:y, r:baseWidth * (.3 + .7 * pressure) / 2, fill:mark.color, stroke:'none'});
                 group.append(startDot);
+                joint = [x, y];
             } else {
                 const band = Math.round((previous[2] + pressure) * 16);
                 if (band !== lastBand || segments === 64) {
                     if (path) path.setAttribute('d', commands);
-                    commands = 'M' + previous[0] + ' ' + previous[1];
-                    path = svg('path', {'stroke-width':baseWidth * (.3 + .7 * band / 32)});
+                    commands = 'M' + joint[0] + ' ' + joint[1];
+                    path = svg('path', {'stroke-width':widthOf(band)});
                     group.append(path);
                     startDot?.remove(); startDot = null;
                     lastBand = band;
                     segments = 0;
                 }
-                commands += 'L' + x + ' ' + y;
+                joint = [(previous[0] + x) / 2, (previous[1] + y) / 2];
+                commands += 'Q' + previous[0] + ' ' + previous[1] + ' ' + joint[0] + ' ' + joint[1];
                 segments++;
             }
             previous = [x, y, pressure];
         }
-        if (path) path.setAttribute('d', commands);
+        if (!path) return;
+        path.setAttribute('d', commands);
+        // The curve stops halfway to the newest sample; a short straight tail reaches it.
+        if (!tail) { tail = svg('path', {}); group.append(tail); }
+        tail.setAttribute('stroke-width', widthOf(lastBand));
+        tail.setAttribute('d', 'M' + joint[0] + ' ' + joint[1] + 'L' + previous[0] + ' ' + previous[1]);
+    }
+
+    // Draw where the browser expects the nib to be next, to hide a frame of input delay.
+    // Replaced on every frame and removed when the stroke ends.
+    function predict(points) {
+        if (!previous || !points.length) { finish(); return; }
+        if (!ahead) { ahead = svg('path', {}); group.append(ahead); }
+        ahead.setAttribute('stroke-width', widthOf(lastBand ?? Math.round(previous[2] * 32)));
+        ahead.setAttribute('d', 'M' + previous[0] + ' ' + previous[1] +
+            points.map(point => { const [x, y] = absolute(point, meta); return 'L' + x + ' ' + y }).join(''));
+    }
+    function finish() {
+        ahead?.remove();
+        ahead = null;
     }
     append();
-    return {node:group, append};
+    return {node:group, append, predict, finish};
 }
 
 function inkSample(event, bounds, usePressure, previous, lifting = false) {

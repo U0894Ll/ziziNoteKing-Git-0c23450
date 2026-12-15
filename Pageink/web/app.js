@@ -2,7 +2,7 @@
 const $=s=>document.querySelector(s);
 const $$=s=>[...document.querySelectorAll(s)];
 const svgNS='http://www.w3.org/2000/svg';
-const state={book:null,page:0,meta:null,books:[],tab:'toc',mode:'read',zoom:1,history:[],version:0,theme:'iris',sai:'',showEdited:true,free:false};
+const state={book:null,page:0,meta:null,books:[],tab:'toc',mode:'read',zoom:1,history:[],future:[],version:0,theme:'iris',sai:'',showEdited:true,free:false};
 const brush={ink:{color:'#373042',size:2.2,pressure:true,presets:[]},highlight:{color:'#eed55f',size:14}};
 let draft=null,selection=null,noticeTimer=null,activeChapter=-1;
 const touches=new Map();
@@ -123,7 +123,7 @@ function updateStatus(){
     $('#progress').setAttribute('aria-valuetext', location);
     $('#progress').title = location;
     $('#prev').disabled=turnTarget(-1)<0;$('#next').disabled=turnTarget(1)>=book.pages;
-    $('#bookmark').classList.toggle('on',thisPage().some(m=>m.kind==='bookmark'));$('#undo').disabled=!state.history.length;
+    $('#bookmark').classList.toggle('on',thisPage().some(m=>m.kind==='bookmark'));$('#undo').disabled=!state.history.length;$('#redo').disabled=!state.future?.length;
     $$('.tabs button').forEach(b=>b.classList.toggle('active',state.tab===b.dataset.tab));renderList();
 }
 function listRow(text, num, onClick, selected = false, iconName = null) {
@@ -188,6 +188,7 @@ async function openBook(id) {
     clearPages();
     state.book = book;
     state.history = [];
+    state.future = [];
     state.meta = null;
     state.showEdited = true;
     enterReader(book);
@@ -237,24 +238,100 @@ function renderMarks(surface=mountedPages.get(state.page)){
     if(draft?.mark&&surface.page===state.page)layer.append(draft.node)
 }
 function pos(e,r=activeSurface.node.getBoundingClientRect()){return [Math.max(0,Math.min(1,(e.clientX-r.left)/r.width)),Math.max(0,Math.min(1,(e.clientY-r.top)/r.height)),e.pointerType==='pen'?e.pressure||.15:.75]}
-function atPoint(p,surface=activeSurface){
+function markHit(m,p,surface){
     const meta=surface.meta;
     const [x,y]=absolute(p,meta);
-    return marksOnPage(surface.page).reverse().find(m=>{
-        if(isTextMark(m.kind))return m.rects.some(r=>p[0]>=r[0]&&p[0]<=r[2]&&p[1]>=r[1]&&p[1]<=r[3]);
-        if(isShape(m.kind)){
-            const shape=surface.ink.querySelector('[data-mark-id="'+CSS.escape(m.id)+'"]');
-            return shape?.isPointInStroke(new DOMPoint(x,y));
+    if(isTextMark(m.kind))return m.rects.some(r=>p[0]>=r[0]&&p[0]<=r[2]&&p[1]>=r[1]&&p[1]<=r[3]);
+    if(isShape(m.kind)){
+        const shape=surface.ink.querySelector('[data-mark-id="'+CSS.escape(m.id)+'"]');
+        return shape?.isPointInStroke(new DOMPoint(x,y));
+    }
+    if(!m.points)return false;
+    let a=absolute(m.points[0],meta);const threshold=Math.max(5,m.size*meta.width/1200+2);
+    for(const v of m.points){const b=absolute(v,meta);if(pointToSegment([x,y],a,b)<=threshold)return true;a=b}return false;
+}
+function atPoint(p,surface=activeSurface){
+    return marksOnPage(surface.page).reverse().find(m=>markHit(m,p,surface));
+}
+function pointToSegment(p,a,b){
+    const dx=b[0]-a[0],dy=b[1]-a[1];
+    const t=Math.max(0,Math.min(1,((p[0]-a[0])*dx+(p[1]-a[1])*dy)/(dx*dx+dy*dy||1)));
+    return Math.hypot(p[0]-a[0]-t*dx,p[1]-a[1]-t*dy);
+}
+function segmentGap(a,b,c,d){
+    const side=(p,q,r)=>Math.sign((q[0]-p[0])*(r[1]-p[1])-(q[1]-p[1])*(r[0]-p[0]));
+    if(side(a,b,c)!==side(a,b,d)&&side(c,d,a)!==side(c,d,b))return 0;
+    return Math.min(pointToSegment(a,c,d),pointToSegment(b,c,d),pointToSegment(c,a,b),pointToSegment(d,a,b));
+}
+// Page-fraction bounding box of a pen or marker stroke, kept while the mark object lives.
+const strokeBoxes=new WeakMap();
+function strokeBox(m){
+    let box=strokeBoxes.get(m);
+    if(!box){
+        box=[1,1,0,0];
+        for(const [x,y] of m.points)box=[Math.min(box[0],x),Math.min(box[1],y),Math.max(box[2],x),Math.max(box[3],y)];
+        strokeBoxes.set(m,box);
+    }
+    return box;
+}
+// Marks the eraser touched while moving from a to b (page fractions).
+function marksAlong(a,b,surface){
+    const meta=surface.meta,from=absolute(a,meta),to=absolute(b,meta);
+    const steps=Math.max(1,Math.ceil(Math.hypot(to[0]-from[0],to[1]-from[1])/4));
+    return marksOnPage(surface.page).filter(m=>{
+        if(m.kind==='bookmark')return false;
+        if(!m.points||isShape(m.kind)){
+            for(let i=0;i<=steps;i++){const t=i/steps;if(markHit(m,[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t],surface))return true}
+            return false;
         }
-        if(!m.points)return false;
-        let a=absolute(m.points[0],meta);const threshold=Math.max(5,m.size*meta.width/1200+2);
-        for(const v of m.points){const b=absolute(v,meta),dx=b[0]-a[0],dy=b[1]-a[1];const t=Math.max(0,Math.min(1,((x-a[0])*dx+(y-a[1])*dy)/(dx*dx+dy*dy||1)));if(Math.hypot(x-a[0]-t*dx,y-a[1]-t*dy)<=threshold)return true;a=b}return false;
-    })
+        const threshold=Math.max(5,m.size*meta.width/1200+2),box=strokeBox(m);
+        const padX=threshold/meta.width,padY=threshold/meta.height;
+        if(Math.max(a[0],b[0])<box[0]-padX||Math.min(a[0],b[0])>box[2]+padX||
+           Math.max(a[1],b[1])<box[1]-padY||Math.min(a[1],b[1])>box[3]+padY)return false;
+        let p=absolute(m.points[0],meta);
+        if(m.points.length===1)return segmentGap(p,p,from,to)<=threshold;
+        for(let i=1;i<m.points.length;i++){const q=absolute(m.points[i],meta);if(segmentGap(p,q,from,to)<=threshold)return true;p=q}
+        return false;
+    });
+}
+// The eraser end of a pen, or the eraser tool: every mark it passes over goes, as one undo step.
+function penEraser(e){return e.pointerType==='pen'&&(e.button===5||(e.buttons&32)!==0)}
+function startErase(surface,e){
+    draft={pointer:e.pointerId,type:e.pointerType,start:[e.clientX,e.clientY],erase:{group:crypto.randomUUID(),last:null}};
+    eraseTo(surface,draft,pos(e,surface.node.getBoundingClientRect()));
+}
+function eraseTo(surface,stroke,point){
+    const last=stroke.erase.last||point;
+    stroke.erase.last=point;
+    for(const m of marksAlong(last,point,surface)){
+        saveMark(m,{remove:true,group:stroke.erase.group}).catch(error=>say(error.message));
+    }
 }
 function bindInput(surface){
 bindPenHighlight(surface);
 const ink=surface.ink;
 surface.text.addEventListener('pointerup',onTextPointerUp);
+surface.node.addEventListener('pointerdown',e=>{
+    if(!penEraser(e)||isEpubBook()||!surface.meta||draft)return;
+    e.preventDefault();e.stopPropagation();
+    touches.clear();lastPenContact=performance.now();
+    surface.node.setPointerCapture(e.pointerId);
+    startErase(surface,e);
+},true);
+surface.node.addEventListener('pointermove',e=>{
+    if(!draft?.erase||e.pointerId!==draft.pointer)return;
+    lastPenContact=performance.now();
+    const bounds=surface.node.getBoundingClientRect();
+    const batch=e.getCoalescedEvents?.();
+    for(const pt of batch?.length?batch:[e])eraseTo(surface,draft,pos(pt,bounds));
+},true);
+for(const type of ['pointerup','pointercancel','lostpointercapture']){
+    surface.node.addEventListener(type,e=>{
+        if(!draft?.erase||e.pointerId!==draft.pointer)return;
+        const stroke=draft;draft=null;
+        if(type==='pointerup')eraseTo(surface,stroke,pos(e,surface.node.getBoundingClientRect()));
+    },true);
+}
 
 ink.onpointerdown=e=>{
     if(isEpubBook())return;
@@ -264,6 +341,7 @@ ink.onpointerdown=e=>{
     ink.setPointerCapture(e.pointerId);
     if(e.pointerType==='touch'&&(!state.fingerInk||draft?.type==='pen')){touches.set(e.pointerId,[e.clientX,e.clientY]);return}
     if(draft)return;
+    if(state.mode==='erase'){startErase(surface,e);return}
     const b=getBrush(), pen=state.mode==='ink';
     const p=pen?inkSample(e,surface.node.getBoundingClientRect(),b.pressure):pos(e);
     const prior=pen?null:atPoint(p);
@@ -278,7 +356,8 @@ ink.onpointerdown=e=>{
     }
 };
 ink.onpointermove=e=>{
-    if(e.pointerType==='pen'&&e.buttons)lastPenContact=performance.now();
+    // A hovering pen counts too: a palm usually lands just before the nib touches.
+    if(e.pointerType==='pen')lastPenContact=performance.now();
     if(touches.has(e.pointerId)){
         const prev=touches.get(e.pointerId),v=$('#viewport');
         if(touches.size===1){if(!panLocked('x'))v.scrollLeft+=prev[0]-e.clientX;if(!panLocked('y'))v.scrollTop+=prev[1]-e.clientY}
@@ -286,6 +365,7 @@ ink.onpointermove=e=>{
     }
     if(!draft||e.pointerId!==draft.pointer||!draft.mark)return;
     if(isShape(draft.mark.kind))draft.mark.points.length=1;
+    if(draft.live)draft.ahead=(e.getPredictedEvents?.()||[]).map(pt=>pos(pt,surface.node.getBoundingClientRect()));
     const bounds=surface.node.getBoundingClientRect();
     const batch=isShape(draft.mark.kind)?null:e.getCoalescedEvents?.();
     for(const pt of batch?.length?batch:[e]){
@@ -301,15 +381,14 @@ ink.onpointermove=e=>{
     if(!stroke.frame)stroke.frame=requestAnimationFrame(()=>{
         stroke.frame=0;
         if(draft!==stroke||surface!==activeSurface)return;
-        if(stroke.live){stroke.live.append();return}
+        if(stroke.live){stroke.live.append();stroke.live.predict(stroke.ahead||[]);return}
         const node=strokeShape(stroke.mark,surface.meta);stroke.node?.replaceWith(node);stroke.node=node;
     });
 };
 ink.onpointerup=action(async e=>{
-    touches.delete(e.pointerId);if(!draft||draft.pointer!==e.pointerId)return;const d=draft;draft=null;
+    touches.delete(e.pointerId);if(!draft||draft.pointer!==e.pointerId||draft.erase)return;const d=draft;draft=null;
     const short=!d.traveled && Math.hypot(e.clientX-d.start[0],e.clientY-d.start[1])<5;
     if(short&&d.live)d.prior=atPoint(d.mark.points[0],surface);
-    if(state.mode==='erase'){const m=d.prior||atPoint(pos(e));if(m)await saveMark(m, { remove: true });return}
     if(short&&d.prior&&d.prior.kind!=='ink'){renderMarks();noteDialog(d.prior.id);return}
     if(isShape(d.mark.kind)){
         if(short){renderMarks();return}
@@ -320,11 +399,11 @@ ink.onpointerup=action(async e=>{
         const last=d.mark.points.at(-1);
         const end=inkSample(e,surface.node.getBoundingClientRect(),d.mark.pressure,last,true);
         if(last[0]!==end[0]||last[1]!==end[1])d.mark.points.push(end);
-        d.live.append();
+        d.live.append();d.live.finish();
     }else if(!short)d.mark.points.push(pos(e));
     await addMark(d.mark,d.live?.node);
 });
-ink.onlostpointercapture=ink.onpointercancel=e=>{touches.delete(e.pointerId);if(draft?.pointer===e.pointerId){draft=null;renderMarks()}};
+ink.onlostpointercapture=ink.onpointercancel=e=>{touches.delete(e.pointerId);if(draft?.pointer===e.pointerId&&!draft.erase){draft=null;renderMarks()}};
 }
 let lastPenContact=-Infinity;
 $('#zoomIn').onclick = () => changeZoom(state.zoom + .15);
@@ -346,7 +425,13 @@ $('#pageNo').addEventListener('keydown', e => {
 });
 document.onkeydown = e => {
     if (!$('#home').hidden || $('#dialog').open || ['INPUT', 'TEXTAREA'].includes(e.target.tagName)) return;
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+    const key = e.key.toLowerCase();
+    if ((e.ctrlKey || e.metaKey) && (key === 'y' || (key === 'z' && e.shiftKey))) {
+        e.preventDefault();
+        action(redo)();
+        return;
+    }
+    if ((e.ctrlKey || e.metaKey) && key === 'z') {
         e.preventDefault();
         action(undo)();
         return;
