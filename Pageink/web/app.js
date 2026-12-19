@@ -114,6 +114,7 @@ function updateStatus(){
     const section = body === book.pages ? '' : inNotes ? ' 注释' : ' 正文';
     const absolute = state.page + 1;
     $('#pageNo').value = inNotes ? absolute - body : absolute;
+    $('#pageNo').style.setProperty('--digits', String(book.pages).length);
     $('#pageNo').setAttribute('aria-label', inNotes ? '跳转到书末注释页码' : '跳转到页码');
     $('#total').textContent = '/ ' + (inNotes ? book.pages - body : body) + section;
     const location = '全书第 ' + absolute + ' / ' + book.pages + ' 页';

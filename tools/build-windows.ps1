@@ -35,8 +35,8 @@ if (!$InkAssembly -and (Get-Command Install-WindowsFeature -ErrorAction Silently
 if (!$InkAssembly) { throw 'Microsoft.Ink.dll not found; pass -InkAssembly with its path' }
 Write-Host "Microsoft.Ink: $InkAssembly"
 $refs = 'Foundation','Graphics','Media','Storage','Globalization' | ForEach-Object { "/reference:$metadata\Windows.$_.winmd" }
-# The OCR helper must be a console program: it sets Console.OutputEncoding, which throws without a
-# console. ocr.py starts it with CREATE_NO_WINDOW, so no console window appears.
+# The OCR helper is a console program so its standard streams always work; ocr.py starts it with
+# CREATE_NO_WINDOW, so no console window appears.
 Compile (@("/out:$app\ocr_engine.exe","/reference:$framework\System.Runtime.dll","/reference:System.Web.Extensions.dll","/reference:$framework\System.Runtime.WindowsRuntime.dll") + $refs + "$app\ocr_engine.cs") 'exe'
 if (!$SdkDirectory) {
     $SdkDirectory = Join-Path $PSScriptRoot '../.build/webview2'

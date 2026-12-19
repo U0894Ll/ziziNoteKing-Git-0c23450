@@ -19,6 +19,20 @@ def needs_ocr(page, lines):
     return any(fitz.Rect(img["bbox"]).get_area() > area*.55 for img in page.get_image_info())
 
 
+def helper_error(raw):
+    """First line of what ocr_engine.exe reported. Its own messages are UTF-8, but a crash report from
+    .NET comes in the system code page (GBK on Chinese Windows), so try both instead of showing mojibake."""
+    for encoding in ("utf-8", "mbcs"):
+        try:
+            text = raw.decode(encoding).strip()
+            break
+        except (UnicodeDecodeError, LookupError):
+            continue
+    else:
+        text = raw.decode("utf-8", errors="replace").strip()
+    return text.splitlines()[0].strip() if text else "请检查 Windows OCR 语言组件"
+
+
 def text_lines(words):
     lines=[]
     for line in words:
@@ -81,7 +95,7 @@ class PageIndex:
                         except subprocess.TimeoutExpired:
                             raise ValueError("本页识别超时，请重试")
                         if proc.returncode:
-                            raise ValueError("OCR 未完成："+(proc.stderr.decode("utf-8",errors="replace").strip() or "请检查 Windows OCR 语言组件"))
+                            raise ValueError("OCR 未完成："+helper_error(proc.stderr))
                         lines=text_lines(json.loads(proc.stdout.decode("utf-8-sig"))) or native
             content="\n".join("".join(c[0] for c in line) for line in lines)
             geometry=json.dumps(lines,ensure_ascii=False,separators=(",",":")) if scan else None

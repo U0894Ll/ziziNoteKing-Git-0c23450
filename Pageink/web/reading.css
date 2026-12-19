@@ -360,6 +360,11 @@ dialog #clockNotice {
     user-select:none;
 }
 
+/* A pen hovering in the hand tool: the page follows our drag, not the browser's pen scrolling (hand.js). */
+#viewport.handTool.penNear {
+    touch-action:none;
+}
+
 #viewport.handTool .paper::after {
     content:"";
     position:absolute;

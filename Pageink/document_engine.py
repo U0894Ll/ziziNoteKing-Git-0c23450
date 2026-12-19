@@ -2,10 +2,13 @@
 
 PyMuPDF is not thread-safe: call render_rgb while holding the reader's document lock.
 png_bytes only touches Pillow, so it can run outside the lock and in parallel.
+Importing this module also hooks MuPDF's font lookups for bold Chinese (chinese_fonts.py).
 """
 import io
 
 from PIL import Image
+
+import chinese_fonts
 
 try:
     import pymupdf as fitz
@@ -13,6 +16,8 @@ except ModuleNotFoundError as error:
     if error.name != "pymupdf":
         raise
     import fitz
+
+chinese_fonts.install(fitz)
 
 
 def render_rgb(page, zoom=2):

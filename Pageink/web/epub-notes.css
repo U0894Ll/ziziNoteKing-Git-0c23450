@@ -16,8 +16,11 @@
     background:color-mix(in srgb,var(--accent) 14%,transparent);
 }
 
+/* The hand tool drags from a note mark as well; a tap without moving opens the note (hand.js). */
 #viewport.handTool .paper>.epubRef {
-    pointer-events:none;
+    position:absolute;
+    z-index:2;
+    cursor:pointer;
 }
 
 #epubNoteBubble {

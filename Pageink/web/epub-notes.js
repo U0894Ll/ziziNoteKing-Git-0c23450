@@ -28,7 +28,9 @@ async function jumpToFootnote(ref) {
     await jump(ref.page);
     if (state.book !== book || activeSurface?.page !== ref.page) return;
     const paper = activeSurface.node.getBoundingClientRect();
-    viewport.scrollTop += paper.top + ref.y * paper.height - viewport.getBoundingClientRect().top - 16;
+    // A note starts at the top; going back to the text leaves a few lines above the marker for context.
+    const margin = ref.back ? viewport.clientHeight / 3 : 16;
+    viewport.scrollTop += paper.top + ref.y * paper.height - viewport.getBoundingClientRect().top - margin;
     viewport.focus({preventScroll:true});
 }
 
@@ -50,8 +52,9 @@ function buildFootnoteButtons(surface) {
         const [x,y,u,v] = ref.rect;
         const anchor = el('button','epubRef');
         anchor.type='button';
-        anchor.setAttribute('aria-label','注释 ' + ref.label);
-        anchor.title='查看注释 ' + ref.label;
+        // ref.back: the number in front of a note, which leads back to its marker in the text.
+        anchor.setAttribute('aria-label',ref.back ? '回到正文' : '注释 ' + ref.label);
+        anchor.title=ref.back ? '回到正文' : '查看注释 ' + ref.label;
         Object.assign(anchor.style,{left:x*100+'%', top:y*100+'%', width:(u-x)*100+'%', height:(v-y)*100+'%'});
         anchor.onclick = action(()=>openFootnote(ref,anchor));
         surface.node.append(anchor);

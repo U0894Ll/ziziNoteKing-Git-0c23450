@@ -7,7 +7,8 @@ import json
 DEFAULT_SIZE = 14
 SIZES = (10, 12, 14, 16, 18, 20, 24, 28, 32)
 # Stored page counts are only valid for this typesetting box: change it whenever layout() changes.
-SIGNATURE = "480x680@14"
+# "+cjk" marks the font hooks of chinese_fonts.py, which keep widths but could still move a page.
+SIGNATURE = "480x680@14+cjk"
 
 
 def layout(doc, size):

@@ -6,7 +6,7 @@ const preferences = {
     keyboardNotes: true, highlightNotes: true, markerNotes: true, inkNotes: true,
     brightness: 'system', motion: 'system', shelfSize: 'standard', customSeed: '',
     autoOcr: true, autoSai: true, customSiteUrl: '', lockX: false, lockY: false,
-    epubNoteAction: 'popup', splitEpubNotes: false, lowPower: 'auto',
+    epubNoteAction: 'popup', splitEpubNotes: false, lowPower: 'auto', wheelZoom: false,
     lockZoom: null // A locked zoom stores the scale to restore on the next launch.
 };
 
@@ -279,6 +279,9 @@ function settings(afterSai = false) {
 
     addToggle(panes.experiments, 'EPUB 正文与书末注释分开计页', 'splitEpubNotes');
     panes.experiments.append(el('p', 'muted', '开启后，带独立书末注释的 EPUB 会分别显示正文和注释页码，书架进度按正文计算。'));
+    addToggle(panes.experiments, '鼠标滚轮放大', 'wheelZoom');
+    panes.experiments.append(el('p', 'muted', '开启后，在书页上滚动鼠标滚轮会像 SAI 2 一样，以指针所在位置为中心放大或缩小，不再滚动或翻页。' +
+        '移动书页可以用抓手、按住空格拖动或按住滚轮拖动；按住 Shift 滚动滚轮可左右移动。锁定缩放时滚轮照常滚动。'));
     aboutSettingsPane(panes.about);
     const resetSearch = addSettingsSearch(body, panes, choose);
 

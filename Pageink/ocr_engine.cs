@@ -16,7 +16,11 @@ internal static class PageOcr {
         try { return task.GetResults(); } finally { task.Close(); }
     }
     static int Main(string[] args) {
-        Console.OutputEncoding = new UTF8Encoding(false);
+        // Write UTF-8 straight to the standard streams. Console.OutputEncoding would need a console
+        // window, which a program started hidden may not have (OCR crashed that way up to 1.2.9).
+        var utf8 = new UTF8Encoding(false);
+        var output = new StreamWriter(Console.OpenStandardOutput(), utf8) { AutoFlush = true };
+        var error = new StreamWriter(Console.OpenStandardError(), utf8) { AutoFlush = true };
         try {
             var langs = OcrEngine.AvailableRecognizerLanguages;
             var lang = langs.FirstOrDefault(x => x.LanguageTag.StartsWith("zh", StringComparison.OrdinalIgnoreCase))
@@ -40,12 +44,12 @@ internal static class PageOcr {
                         lines.Add(words);
                     }
                     var json = new JavaScriptSerializer { MaxJsonLength = Int32.MaxValue };
-                    Console.Write(json.Serialize(lines));
+                    output.Write(json.Serialize(lines));
                 }
             }
             return 0;
         } catch (Exception ex) {
-            Console.Error.Write(ex.GetBaseException().Message);
+            error.Write(ex.GetBaseException().Message);
             return 1;
         }
     }

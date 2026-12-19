@@ -57,6 +57,9 @@ function glide(vx, vy) {
     stopHandGlide();
     if (panLocked('x')) vx = 0;
     if (panLocked('y')) vy = 0;
+    // A noisy last sample must not throw the page across the whole book.
+    const speed = Math.hypot(vx, vy), cap = 6;
+    if (speed > cap) { vx *= cap / speed; vy *= cap / speed }
     let last = null, carryX = 0, carryY = 0;
     const step = now => {
         // A frame's timestamp can predate the release, so the first step uses one frame.
@@ -71,7 +74,7 @@ function glide(vx, vy) {
         carryY = toTop - viewport.scrollTop;
         if (Math.abs(carryX) > 1) { vx = 0; carryX = 0 }
         if (Math.abs(carryY) > 1) { vy = 0; carryY = 0 }
-        const decay = Math.pow(.94, dt / 16);
+        const decay = Math.pow(.955, dt / 16);
         vx *= decay;
         vy *= decay;
         glideFrame = Math.hypot(vx, vy) > .03 ? requestAnimationFrame(step) : 0;
@@ -79,7 +82,27 @@ function glide(vx, vy) {
     glideFrame = requestAnimationFrame(step);
 }
 
-function endHandDrag(flick = false) {
+// Scroll speed at the moment the drag ended, in pixels per millisecond, or null when the pointer
+// was held still before letting go. A straight-line fit over the last 80 ms smooths out the
+// jitter of a pen nib leaving the tablet.
+function releaseVelocity(trail, releasedAt) {
+    const last = trail.at(-1);
+    if (!last || releasedAt - last[0] > 50) return null;
+    const recent = trail.filter(([time]) => last[0] - time <= 80);
+    if (recent.length < 3 || last[0] - recent[0][0] < 12) return null;
+    const mean = index => recent.reduce((sum, sample) => sum + sample[index], 0) / recent.length;
+    const mt = mean(0), mx = mean(1), my = mean(2);
+    let tt = 0, tx = 0, ty = 0;
+    for (const [t, x, y] of recent) {
+        tt += (t - mt) ** 2;
+        tx += (t - mt) * (x - mx);
+        ty += (t - mt) * (y - my);
+    }
+    // The page moves the opposite way to the pointer.
+    return tt ? [-tx / tt, -ty / tt] : null;
+}
+
+function endHandDrag(flick = false, releasedAt = performance.now()) {
     if (!handDrag) return;
     const drag = handDrag;
     handDrag = null;
@@ -87,14 +110,8 @@ function endHandDrag(flick = false) {
     if (viewport.hasPointerCapture(drag.id)) viewport.releasePointerCapture(drag.id);
     syncModeButtons();
     scheduleWindow();
-    // Speed over the last moments of the drag, in pixels per millisecond.
-    const now = performance.now();
-    const recent = drag.trail.filter(([time]) => now - time < 90);
-    if (!flick || recent.length < 2) return;
-    const [t0, x0, y0] = recent[0], [t1, x1, y1] = recent.at(-1);
-    const dt = Math.max(16, t1 - t0);
-    const vx = (x0 - x1) / dt, vy = (y0 - y1) / dt;
-    if (Math.hypot(vx, vy) > .35) glide(vx, vy);
+    const velocity = flick ? releaseVelocity(drag.trail, releasedAt) : null;
+    if (velocity && Math.hypot(...velocity) > .25) glide(...velocity);
 }
 
 function releaseSpace() {
@@ -115,14 +132,16 @@ function resetHandInput(keepAlt = false) {
 viewport.addEventListener('pointerdown', event => {
     stopHandGlide();
     const middle = event.button === 1 && event.pointerType === 'mouse';
+    // EPUB note marks sit on the page; the hand still drags from them, and a plain tap opens the note.
+    const note = middle ? null : event.target.closest('.epubRef');
     if (!(middle || (handActive() && event.button === 0)) || draft || handDrag ||
-        event.pointerType === 'touch' || (!middle && event.target.closest('button'))) return;
+        event.pointerType === 'touch' || (!middle && !note && event.target.closest('button'))) return;
     event.preventDefault();
     if (middle) event.stopPropagation();
     viewport.focus({preventScroll:true});
     viewport.setPointerCapture(event.pointerId);
-    handDrag = {id:event.pointerId, x:event.clientX, y:event.clientY,
-        left:viewport.scrollLeft, top:viewport.scrollTop, trail:[[performance.now(), event.clientX, event.clientY]]};
+    handDrag = {id:event.pointerId, x:event.clientX, y:event.clientY, note,
+        left:viewport.scrollLeft, top:viewport.scrollTop, trail:[[event.timeStamp, event.clientX, event.clientY]]};
     viewport.classList.add('draggingPage');
     syncModeButtons();
 }, true);
@@ -130,17 +149,49 @@ viewport.addEventListener('pointerdown', event => {
 viewport.addEventListener('mousedown', event => { if (event.button === 1) event.preventDefault() });
 viewport.addEventListener('pointermove', event => {
     if (event.pointerId !== handDrag?.id) return;
-    if (!panLocked('x')) viewport.scrollLeft = handDrag.left + handDrag.x - event.clientX;
-    if (!panLocked('y')) viewport.scrollTop = handDrag.top + handDrag.y - event.clientY;
+    // Moving more than a nib's wobble turns a tap on a note mark into a drag.
+    if (handDrag.note && Math.hypot(event.clientX - handDrag.x, event.clientY - handDrag.y) > 6) handDrag.note = null;
+    viewport.scrollTo({
+        left: panLocked('x') ? viewport.scrollLeft : handDrag.left + handDrag.x - event.clientX,
+        top: panLocked('y') ? viewport.scrollTop : handDrag.top + handDrag.y - event.clientY,
+        behavior: 'instant'
+    });
+    // Every sample the tablet sent since the last frame, with its own time, for the flick speed.
+    const samples = event.getCoalescedEvents?.();
     const trail = handDrag.trail;
-    trail.push([performance.now(), event.clientX, event.clientY]);
-    if (trail.length > 12) trail.shift();
+    for (const sample of samples?.length ? samples : [event]) trail.push([sample.timeStamp, sample.clientX, sample.clientY]);
+    while (trail.length > 2 && trail.at(-1)[0] - trail[0][0] > 150) trail.shift();
 });
 for (const type of ['pointerup','pointercancel','lostpointercapture']) {
     viewport.addEventListener(type, event => {
-        if (event.pointerId === handDrag?.id) endHandDrag(type === 'pointerup');
+        if (event.pointerId !== handDrag?.id) return;
+        // The drag holds the pointer, so the browser sends no click to the mark itself. Open the note
+        // once this release is over: a popover shown during pointerup is light-dismissed by that same pointerup.
+        const note = type === 'pointerup' ? handDrag.note : null;
+        endHandDrag(type === 'pointerup' && !note, event.timeStamp);
+        if (note) setTimeout(() => { if (note.isConnected) note.click() });
     });
 }
+// A pen near the screen switches off the browser's own pen scrolling in the hand tool (#viewport.penNear
+// in reading.css). Chromium treats a pen like a finger: after a few pixels it took the drag over, cancelled
+// ours and scrolled the page itself, with a dead zone at the start and no glide, which felt stiff.
+// It is decided when the nib touches down, so it is set while the pen hovers and fingers keep native panning.
+function setPenNear(near) {
+    if (viewport.classList.contains('penNear') !== near) viewport.classList.toggle('penNear', near);
+}
+for (const type of ['pointerover', 'pointermove', 'pointerdown']) {
+    viewport.addEventListener(type, event => {
+        if (event.pointerType === 'pen') setPenNear(true);
+        else if (event.pointerType === 'touch' && type === 'pointerdown') setPenNear(false);
+    }, {capture:true, passive:true});
+}
+viewport.addEventListener('pointerleave', event => {
+    if (event.pointerType === 'pen' && event.pointerId !== handDrag?.id) setPenNear(false);
+});
+// A pen held still for a moment can raise a context menu; never in the middle of a drag.
+viewport.addEventListener('contextmenu', event => {
+    if (handDrag) { event.preventDefault(); event.stopPropagation() }
+}, true);
 // Any other input takes over from a gliding page.
 viewport.addEventListener('wheel', stopHandGlide, {passive:true});
 // Holding Space repeats its keydown, which must not stop a glide started from a Space drag.

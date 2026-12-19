@@ -3,23 +3,38 @@
 主打手写笔记的本地阅读器：PDF / EPUB / MOBI 阅读、高亮与手写批注、调用 SAI 2 在页面上写字、OCR 搜索。
 项目最初由 GPT 6.2 制作，2026-12-09 起由 Claude 接手，以 vibe coding 方式继续开发。用户用中文交流，说明尽量少用术语。
 
-开发电脑：2026-12-16 起在 Windows 上开发，项目在 `D:\Game\ziziNoteKing-Git-0c23450`，用户用 GitHub Desktop 推送。
+开发电脑：2026-12-16 起在 Windows 上开发，项目在 `D:\Game\ziziNoteKing-Git-0c23450`。
 之前在 Linux 上开发（`/home/liu/Documents/GitHub/ziziNoteKing-Git-0c23450`），下面两边的做法都写了，按当前电脑选。
 
-## 每次完成用户的要求后
+## 打包与发布
 
-1. 直接在 main 上提交 git commit（中文提交信息，沿用历史风格，例如「更新至 1.2.5：B 键切换鼠标与 EPUB 注释索引」）。
-2. 提醒用户把这次提交同步（推送）到 GitHub。推送由用户自己完成（Windows 上在 GitHub Desktop 里点「Push origin」）。
-3. 在项目根目录运行 `python tools/build_deb.py`（Linux 上是 `python3`）打包，并告诉用户 deb 的完整路径：
-   - Windows：`D:\Game\ziziNoteKing-Git-0c23450\installers\pageink_<VERSION>-<PACKAGE_REVISION>_all.deb`
-   - Linux：`/home/liu/Documents/GitHub/ziziNoteKing-Git-0c23450/installers/pageink_<VERSION>-<PACKAGE_REVISION>_all.deb`
-   用户不想再去 GitHub 手动下载安装包。
-4. Windows 的 exe 安装包由 GitHub Actions（`.github/workflows/build.yml`）在用户推送到 main 后自动打包，连同 deb 和源码发布到对应版本号的 Release（标签就是版本号，如 `1.2.8`）。
-   用户推送、Actions 跑完后，运行 `python tools/collect_installers.py`，把 exe 和 deb 放进
-   `installers/滋滋笔记大王-<VERSION>/`（在项目文件夹里）。exe 还没出来时要明确告诉用户，不要悄悄跳过。
-   Windows 本机也能打 exe，但 `packaging/build_windows.py` 用到的 msilib 在 Python 3.13 被移除，必须用 Python 3.12；
-   这台电脑目前只有 3.13，所以暂时靠 Actions。GitHub 上的分支 `tools/windows-oneclick-build`（还没合并进 main）
-   有一键打包脚本，会用 winget 自动装 Python 3.12，需要本机打包时可以先合并它。
+- 什么时候提交、推送、发布，听用户的安排。没得到用户同意，不要提交或推送。
+- 提交信息用中文，沿用历史风格，例如「更新至 1.2.5：B 键切换鼠标与 EPUB 注释索引」。改程序时照惯例升 `VERSION`。
+- Windows exe：按下方「本机打 exe」生成，位置是 `D:\Game\ziziNoteKing-Git-0c23450\installers\ZiziNotes-Setup-<VERSION>-x64.exe`。在 Linux 上打不了 exe。
+- deb：在项目根目录运行 `python tools/build_deb.py`（Linux 上是 `python3`），生成 `installers/pageink_<VERSION>-<PACKAGE_REVISION>_all.deb`。
+- 发布：推送到 main 会触发 GitHub Actions（`.github/workflows/build.yml`），自动打 exe 和 deb，连同源码发布到对应版本号的 Release（标签就是版本号）。
+  版本号没变时，会覆盖同一个 Release 里的文件。用户自己在 GitHub Desktop 里推送也会触发。
+  - 命令行推送用 `git push origin main`。没有 gh 命令，靠 Git 自带的凭据管理器（已存用户的 GitHub 账号）。
+  - 查 Actions 状态用 `https://api.github.com/repos/U0894Ll/ziziNoteKing-Git-0c23450/actions/runs?head_sha=<完整 SHA>`，短 SHA 查不到。一般 2 分钟内跑完。
+  - 跑完后运行 `python tools/build_deb.py` 和 `python tools/collect_installers.py`，把 Release 里的 exe 和本机的 deb 收进 `installers\滋滋笔记大王-<VERSION>\`。
+    Actions 失败或 exe 没出来时，要明确告诉用户。
+
+## 本机打 exe（Windows）
+
+在项目根目录依次运行：
+
+1. `powershell -NoProfile -ExecutionPolicy Bypass -File tools\build-windows.ps1`：编译窗口程序和 OCR 小程序。改过 `.cs` 文件时需要。
+2. `powershell -NoProfile -ExecutionPolicy Bypass -File tools\prepare-windows-runtime.ps1 -Python python`：下载要随附的 Python 3.12 和依赖，放到 `.build\runtime`。
+   要联网，约 1 分钟。`.build\runtime` 已存在且 `requirements.txt` 没变时可以跳过。
+3. `.build\runtime\python.exe -B -W ignore::DeprecationWarning packaging\build_windows.py --runtime .build\runtime`：生成 exe，约半分钟。
+   打包要用到 msilib，Python 3.13 里已经没有了，但随附的 3.12 还带着，所以这里用它来跑，不用另装 Python 3.12。
+   GitHub 上那个还没合并的 `tools/windows-oneclick-build` 分支（用 winget 自动装 3.12）因此用不上了。
+4. 第 2 步会改写 `packaging/SOURCES.txt`。打完用 `git checkout -- packaging/SOURCES.txt` 还原，不要提交。
+
+测试打好的 exe 时不要真的安装：
+- 先取出里面的 MSI：`[Reflection.Assembly]::ReflectionOnlyLoadFrom(<exe>).GetManifestResourceStream("Pageink.msi")`。
+- 再用 `msiexec /a <msi> /qn TARGETDIR=<临时目录>` 解开。
+- 然后把 `PAGEINK_DATA` 指向另一个临时目录，用解出来的 `runtime\pythonw.exe Pageink\start.pyw --test` 运行。
 
 `installers/`、`.build/`、`__pycache__/` 都在 `.gitignore` 里，不会进仓库。
 
@@ -39,6 +54,8 @@
 - PyMuPDF 不是线程安全的：所有 fitz 调用都要在 `reader.py` 的 `LOCK` 里做。把页面转成图片用 `document_engine.render_rgb`（锁内），编码用 `png_bytes` / `jpeg_bytes`（锁外，可并行）。
 - `open_book` 会让最近两本 EPUB/MOBI 保持打开并排好版（`TYPESET`），用 `with` 取用即可，不要自己 `close()`。要重新排版的地方传 `keep=False` 拿独立副本，改完调用 `forget_typeset`。
 - EPUB 分页结果按「书 + 字号」存在 `epub_pagination` 表里。改了 `epub_layout.layout()` 的排版参数，必须同时改 `epub_layout.SIGNATURE`，旧的分页才会作废。
+- EPUB/MOBI 的中文粗体和「黑体」靠 `chinese_fonts.py`（导入 `document_engine` 时自动挂到 MuPDF 的字体查找上）。MuPDF 自带的中文字体没有粗体，而且它按「衬线 / 无衬线」而不是按粗细找备用字体，所以粗体的英文字体被标成无衬线，让其中的中文落到放粗体中文的那一格。
+  英文字形和字宽一律用 MuPDF 原来的，分页和已存的高亮位置才不会动。改这里之后，要拿真实的书比较改前改后的分页和字词位置。只认明确叫「黑体」的字体名，汉仪旗黑这类有的书拿来排正文，不能算。
 - 「低配设备模式」：前端用 `lowPower()` 判断（设置里可选自动 / 开启 / 关闭），新增耗性能的功能时考虑在这个模式下减量。
 - 文件管理器「打开方式」：`launcher.cs` 把文件路径传给 `start.pyw`，`file_open.py` 负责导入、交给已打开的窗口（`instance.json` + `/api/remote-open`），页面用 `/api/wait-open` 长轮询接收。
 - 新增前端文件：要同时加进 `reader.py` 的 `STATIC` 白名单和 `web/index.html`，否则会 404。
@@ -46,9 +63,14 @@
 - 撤销与重做：`saveMark` 传同一个 `group` 的修改（如橡皮擦一次划过的多笔）会作为一步撤销；`state.future` 是重做栈，任何新的批注修改都会清空它。
 - 打包只收 `Pageink/*.py`、`Pageink/web/*` 和指定文件。新增子文件夹或其他类型的文件，要同步修改 `tools/build_deb.py` 和 `packaging/build_windows.py`。
 - Linux 与 Windows 两条路径都要顾及，Windows 专有调用（`ctypes.windll`、`.exe`）要放在 `os.name == "nt"` 分支里。
-- `ocr_engine.exe` 必须编译成控制台程序（`build-windows.ps1` 里给它传 `'exe'`）：它要设置 `Console.OutputEncoding`，
-  编成无控制台的 winexe 会启动即崩溃（1.2.9 及以前的 Windows 版 OCR 都因此失效）。`ocr.py` 调用时带 `CREATE_NO_WINDOW`，不会弹黑窗。
+- `ocr_engine.cs` 直接往标准输出和标准错误写 UTF-8，不要再用 `Console.OutputEncoding`：没有控制台窗口时它会崩溃，1.2.9 及以前的 Windows 版 OCR 都因此失效。
+  它编译成控制台程序（`build-windows.ps1` 里给它传 `'exe'`），`ocr.py` 调用时带 `CREATE_NO_WINDOW`，所以不会弹黑窗。
+  出错时 `ocr.py` 的 `helper_error` 只取第一行给用户看，并兼容 .NET 用系统编码（GBK）写的崩溃信息。
 - 测试 Windows OCR：把一页渲染成图片，再做成只有图片的 PDF 导入，调用 `/api/ocr-page`。自带教程有文字层，不会触发 OCR。
+- 数位笔在 Chromium/WebView2 里按手指处理：只要 `touch-action` 允许平移，笔一拖动，浏览器就会接管成自己的滚动，并给我们发 `pointercancel`。
+  要自己处理笔的拖动，得在笔悬停时就把 `touch-action` 设成 `none`（落笔那一刻才设就来不及了）。
+  抓手用的是 `hand.js` 的 `penNear`，笔划荧光用的是 `pen-highlight.js` 的 `penContact`。用户的数位板按笔上报（没开「兼容以鼠标上报的数位板」）。
+- 用内置浏览器测试时，窗口不在屏幕上，`requestAnimationFrame` 几乎不跑。测惯性滑行这类动画，要临时把它换成 16 ms 的定时器。
 
 ## 本地运行与测试
 

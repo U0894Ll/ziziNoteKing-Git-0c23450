@@ -117,7 +117,22 @@ internal sealed class SiteWindow : Form {
             UpdateBar();
         }
     }
+    // A window pinned to the taskbar starts this program again with no arguments. Start the
+    // whole reader through its launcher (Pageink.exe, one folder up) instead of doing nothing.
+    static int OpenFromTaskbar() {
+        var launcher = Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..", "Pageink.exe"));
+        if (!File.Exists(launcher)) return 2;
+        try {
+            Process.Start(new ProcessStartInfo(launcher) {
+                UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(launcher)
+            });
+            return 0;
+        } catch (Exception) {
+            return 2;
+        }
+    }
     [STAThread] static void Main(string[] args){
+        if(args.Length==0){OpenFromTaskbar();return;}
         if(args.Length!=4||(args[0].Length>0&&!WebUrl(args[0])))return;
         Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
         Color accent;try{accent=ColorTranslator.FromHtml(args[3]);}catch{accent=Color.MediumPurple;}

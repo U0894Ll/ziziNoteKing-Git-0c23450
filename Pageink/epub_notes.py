@@ -9,6 +9,8 @@ from zipfile import ZipFile, BadZipFile
 EPUB_TYPE = "{http://www.idpf.org/2007/ops}type"
 NOTE_ID = re.compile(r"^(?:footnote|endnote|note|fn|en)[\W_]*\d", re.I)
 BLOCKS = {"p", "li", "aside", "dd", "dl", "div", "section", "blockquote"}
+# Text of a note marker: [1], (1), 【1】, ①, *, †...
+LABEL = re.compile(r"[\[\]【】()（）\d*†‡①-⑳]+")
 
 def tag(node):
     return node.tag.rsplit("}", 1)[-1].lower()
@@ -28,6 +30,11 @@ def target(base, uri):
 def xml(book, member):
     with ZipFile(book) as archive:
         return ET.fromstring(archive.read(member))
+
+@lru_cache(maxsize=16)
+def parent_map(book, member):
+    root = xml(book, member)
+    return {child: parent for parent in root.iter() for child in parent}
 
 @lru_cache(maxsize=12)
 def spine(book):
@@ -87,22 +94,28 @@ def chapter_links(book, member):
         if not dest or not (dest[0] or dest[1]):
             continue
         flags = roles(a)
-        if flags & {"backlink","doc-backlink","footnote-backref"}:
-            continue
         label = "".join(a.itertext()).strip() or a.get("title","注释")
+        # The way back from a note: class="fn-back", "backlink"... or an arrow.
+        if any("back" in flag for flag in flags) or re.match(r"^[←↩↑]", label):
+            continue
         explicit = bool(flags & {"noteref","doc-noteref","footnote-ref","footnote-reference"})
         if not explicit and dest[1].lower().startswith(("back","fnref","noteref")):
             continue
-        if explicit or a in superscripts or NOTE_ID.match(dest[1]) or re.fullmatch(r"[\[\]【】()（）\d*†‡①-⑳]+",label):
-            refs[dest] = (label,explicit or a in superscripts or bool(NOTE_ID.match(dest[1])))
+        # Raised markers sit inside <sup>, or wrap one: <a href="#jz_1"><sup>(1)</sup></a>.
+        raised = a in superscripts or any(tag(child) == "sup" for child in a.iter())
+        if explicit or raised or NOTE_ID.match(dest[1]) or LABEL.fullmatch(label):
+            refs[dest] = (label,explicit or raised or bool(NOTE_ID.match(dest[1])))
     return refs
 
 def note_text(node):
     if tag(node) in {"script","style"}:
         return ""
-    if tag(node) == "a" and (roles(node) & {"backlink","doc-backlink","footnote-backref"}
-                              or re.match(r"^[←↩↑]", "".join(node.itertext()).strip())):
-        return ""
+    if tag(node) == "a":
+        text = "".join(node.itertext()).strip()
+        # The way back to the text: a backlink, an arrow, or the note's own number linking back.
+        if (roles(node) & {"backlink","doc-backlink","footnote-backref"} or re.match(r"^[←↩↑]", text)
+                or node.get("href") and LABEL.fullmatch(text)):
+            return ""
     chunks = [node.text or ""]
     for child in node:
         chunks.extend([note_text(child),child.tail or ""])
@@ -113,7 +126,7 @@ def note_text(node):
 @lru_cache(maxsize=384)
 def definition(book, member, fragment, explicit):
     root = xml(book, member)
-    parents = {child: parent for parent in root.iter() for child in parent}
+    parents = parent_map(book, member)
     node = next((e for e in root.iter() if e.get("id")==fragment or e.get("name")==fragment),None) if fragment else root.find(".//{*}body")
     if node is None:
         return None
@@ -127,12 +140,52 @@ def definition(book, member, fragment, explicit):
                 container = following[0]
             break
         container = parent
-    if not explicit and not (roles(container) | roles(node)) & {"footnote","endnote","doc-footnote","doc-endnote"}:
+    # Unmarked links only count when the target looks like a note: class="footnote", "fnote"...
+    if not explicit and not any("note" in role for role in roles(container) | roles(node)):
         return None
     if tag(container) == "dl" and len(container.findall("{*}dd")) == 1:
         container = container.find("{*}dd")
     raw = note_text(container)
     return "\n".join(" ".join(line.split()) for line in raw.splitlines() if line.strip())
+
+@lru_cache(maxsize=48)
+def marker_links(book, member):
+    """Each id in a chapter that marks a link: where a note's own number leads back to."""
+    root = xml(book, member)
+    parents = parent_map(book, member)
+    found = {}
+    for node in root.iter():
+        name = node.get("id") or node.get("name")
+        if not name:
+            continue
+        link = node if tag(node) == "a" and node.get("href") else None
+        if link is None and tag(node) in {"sup", "span", "small"}:
+            # <sup id="r1"><a href="#n1">1</a></sup>
+            link = next((a for a in node.iter() if tag(a) == "a" and a.get("href")), None)
+        if link is None and node in parents and not "".join(node.itertext()).strip() and not (node.tail or "").strip():
+            # An empty anchor just in front of the marker: <a id="r1"></a> <a href="#n1"><sup>1</sup></a>
+            siblings = list(parents[node])
+            after = siblings[siblings.index(node) + 1:]
+            if after and tag(after[0]) in {"a", "sup", "span", "small"}:
+                link = next((a for a in after[0].iter() if tag(a) == "a" and a.get("href")), None)
+        outer = node
+        while link is None and outer in parents and tag(outer) not in BLOCKS:
+            # <a href="#n1"><span id="r1">1</span></a>
+            outer = parents[outer]
+            if tag(outer) == "a" and outer.get("href"):
+                link = outer
+        if link is not None:
+            found[name] = target(member, link.get("href"))
+    return found
+
+def returns_to_marker(book, key):
+    """True when a link leads to a note marker in the text, like the (3) in front of a note."""
+    member, fragment = key
+    if not fragment:
+        return False
+    dest = marker_links(book, member).get(fragment)
+    refs = chapter_links(book, member)
+    return dest in refs and definition(book, *dest, refs[dest][1]) is not None
 
 def page_refs(doc, page, chapter, ends):
     """Both hit boxes and destinations come from the current font-size layout."""
@@ -145,20 +198,27 @@ def page_refs(doc, page, chapter, ends):
         refs = chapter_links(doc.name, member)
     except (KeyError,IndexError,ET.ParseError,BadZipFile,ValueError,AttributeError):
         return notes
-    while link and refs:
+    while link:
         current,link = link,link.next
         uri = current.uri
-        if not uri or current.is_external:
+        # MuPDF also reports an empty box for a marker's inner <sup>; it cannot be tapped.
+        if not uri or current.is_external or current.rect.is_empty:
             continue
+        # MuPDF gives the path inside the book; fall back to reading it as relative to this chapter.
         key = target("",uri)
-        if key not in refs:
+        if key not in refs and target(member,uri) in refs:
             key = target(member,uri)
-        if key not in refs:
-            continue
-        label,explicit = refs[key]
+        label,explicit = refs.get(key, ("",False))
         try:
-            body = definition(doc.name,*key,explicit)
-            if body is None:
+            body = definition(doc.name,*key,explicit) if key in refs else None
+            # A note's own number links back to its marker: no bubble, it just jumps back.
+            # Marker and number may link to each other ([1] <-> [1]): the side that leads into
+            # a note-like block (class="footnote"...) is the marker, the other one goes back.
+            back = ((body is None or explicit and definition(doc.name,*key,False) is None)
+                    and returns_to_marker(doc.name,key))
+            if back:
+                body = None
+            elif body is None:
                 continue
             (ch, offset), _, y = doc.resolve_link(uri,chapters=True)
             if not (0 <= ch < len(ends) and 0 <= offset < ends[ch] - (ends[ch-1] if ch else 0)):
@@ -167,6 +227,6 @@ def page_refs(doc, page, chapter, ends):
             continue
         r = current.rect
         w,h = page.rect.width,page.rect.height
-        notes.append(dict(label=label,body=body,page=(ends[ch-1] if ch else 0)+offset,
+        notes.append(dict(label=label,body=body,back=back,page=(ends[ch-1] if ch else 0)+offset,
                           y=max(0,min(1,y/h)),rect=[r.x0/w,r.y0/h,r.x1/w,r.y1/h]))
     return notes

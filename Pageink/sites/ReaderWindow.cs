@@ -1,5 +1,6 @@
 using System.Reflection;
 using System;
+using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -163,7 +164,22 @@ internal sealed class ReaderWindow : Form {
     [DllImport("user32.dll")] static extern bool ReleaseCapture();
     [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
     [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr context);
+    // A window pinned to the taskbar starts this program again with no arguments. Start the
+    // whole reader through its launcher (Pageink.exe, one folder up) instead of doing nothing.
+    static int OpenFromTaskbar() {
+        var launcher = Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..", "Pageink.exe"));
+        if (!File.Exists(launcher)) return 2;
+        try {
+            Process.Start(new ProcessStartInfo(launcher) {
+                UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(launcher)
+            });
+            return 0;
+        } catch (Exception) {
+            return 2;
+        }
+    }
     [STAThread] public static int Main(string[] args) {
+        if (args.Length == 0) return OpenFromTaskbar();
         Uri url;
         if (args.Length != 2 || !Uri.TryCreate(args[0],UriKind.Absolute,out url) ||
             url.Scheme != "http" || url.Host != "127.0.0.1") return 2;

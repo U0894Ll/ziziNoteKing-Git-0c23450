@@ -354,6 +354,31 @@ function touchZoom(event){
 }
 for(const type of ['touchstart','touchmove','touchend','touchcancel'])
     viewport.addEventListener(type,touchZoom,{passive:false,capture:true});
+// "Wheel zoom" (experimental setting): like SAI 2, each notch of the plain wheel zooms one step
+// around the pointer instead of scrolling or turning pages. Shift+wheel still scrolls sideways.
+const WHEEL_ZOOM_LEVELS=[.5,.6,.7,.85,1,1.2,1.4,1.7,2,2.4,3];
+let zoomWheelAmount=0,lastZoomWheel=0;
+function wheelZooms(e){
+    return preferences.wheelZoom&&!preferences.lockZoom&&!e.shiftKey&&!e.altKey&&e.deltaY&&
+        viewport.contains(e.target)&&$('#home').hidden&&!$('#dialog').open&&(pageFlow||slots.length);
+}
+function nextZoomLevel(current,dir){
+    if(dir>0)return WHEEL_ZOOM_LEVELS.find(z=>z>current+.001)??WHEEL_ZOOM_LEVELS.at(-1);
+    return WHEEL_ZOOM_LEVELS.findLast(z=>z<current-.001)??WHEEL_ZOOM_LEVELS[0];
+}
+function wheelZoomStep(e){
+    // A mouse notch is about 100 pixels; touchpads and smooth wheels send smaller amounts, which add up.
+    // A busy page receives several notches merged into one event, so count them.
+    const now=performance.now(),d=e.deltaY*(e.deltaMode===1?33:e.deltaMode===2?viewport.clientHeight:1);
+    if(now-lastZoomWheel>240||Math.sign(d)!==Math.sign(zoomWheelAmount))zoomWheelAmount=0;
+    zoomWheelAmount+=d;lastZoomWheel=now;
+    if(Math.abs(zoomWheelAmount)<50)return;
+    const dir=-Math.sign(zoomWheelAmount),notches=Math.min(4,Math.max(1,Math.round(Math.abs(zoomWheelAmount)/100)));
+    zoomWheelAmount=0;
+    let zoom=requestedZoom?.value??state.zoom;
+    for(let i=0;i<notches;i++)zoom=nextZoomLevel(zoom,dir);
+    queueZoom(zoom,e.clientX,e.clientY);
+}
 let wheelAmount=0,lastWheel=0,lastTurn=0;
 window.addEventListener('wheel',e=>{
     if(e.ctrlKey){
@@ -363,6 +388,7 @@ window.addEventListener('wheel',e=>{
         queueZoom((requestedZoom?.value??state.zoom)*Math.exp(-Math.max(-240,Math.min(240,delta))*.0018),e.clientX,e.clientY);
         return;
     }
+    if(wheelZooms(e)){e.preventDefault();wheelZoomStep(e);return}
     if(!viewport.contains(e.target)||(!inSpread()&&preferences.layout!=='single')||!preferences.wheelTurns||$('#dialog').open||!slots.length||e.shiftKey||!e.deltaY)return;
     e.preventDefault();
     const now=performance.now(),d=e.deltaY*(e.deltaMode===1?20:e.deltaMode===2?viewport.clientHeight:1);

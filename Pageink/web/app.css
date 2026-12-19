@@ -546,8 +546,12 @@ footer {
     gap:4px;
 }
 
+/* Wide enough for every digit of the last page: EPUBs run to tens of thousands of pages.
+   updateStatus() sets --digits. */
 .pager input {
-    width:40px;
+    width:calc(var(--digits, 3) * 1ch + 16px);
+    min-width:40px;
+    font-variant-numeric:tabular-nums;
     text-align:center;
     padding:3px;
     border:1px solid var(--line);
