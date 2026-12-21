@@ -22,16 +22,10 @@ function positionFootnote() {
     footnoteBubble.dataset.side = above ? 'above' : 'below';
 }
 
-async function jumpToFootnote(ref) {
+function jumpToFootnote(ref) {
     footnoteBubble.hidePopover();
-    const book = state.book;
-    await jump(ref.page);
-    if (state.book !== book || activeSurface?.page !== ref.page) return;
-    const paper = activeSurface.node.getBoundingClientRect();
     // A note starts at the top; going back to the text leaves a few lines above the marker for context.
-    const margin = ref.back ? viewport.clientHeight / 3 : 16;
-    viewport.scrollTop += paper.top + ref.y * paper.height - viewport.getBoundingClientRect().top - margin;
-    viewport.focus({preventScroll:true});
+    return goToSpot(ref.page, ref.y, ref.back ? viewport.clientHeight / 3 : 16);
 }
 
 function openFootnote(ref, anchor) {

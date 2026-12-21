@@ -3,6 +3,7 @@ import hashlib
 import hmac
 import io
 import json
+import math
 import os
 import secrets
 import shutil
@@ -30,6 +31,7 @@ from PIL import Image
 from shelf import FolderShelf, choose_folder
 from covers import cover_jpeg
 from pdf_export import export_pdf
+import book_search
 import collections_store
 import epub_layout
 import epub_notes
@@ -63,7 +65,7 @@ STATIC = {
     **dict.fromkeys(("app.css", "shelf.css", "custom.css", "material.css", "reading.css", "ink-palette.css", "tools-menu.css", "epub-notes.css"), "text/css"),
     **dict.fromkeys((
         "icons.js", "pdf-tools.js", "app.js", "annotations.js", "pages.js", "hand.js", "material.js", "shelf-custom.js", "recognition.js",
-        "reading.js", "window.js", "settings.js", "shelf-ui.js", "selection.js", "pen-highlight.js", "settings-search.js", "context-menu.js", "ink-palette.js", "ink-stroke.js", "tools-menu.js", "epub-notes.js",
+        "reading.js", "window.js", "settings.js", "shelf-ui.js", "selection.js", "pen-highlight.js", "settings-search.js", "context-menu.js", "ink-palette.js", "ink-stroke.js", "tools-menu.js", "epub-notes.js", "search.js",
     ), "text/javascript"),
 }
 
@@ -92,6 +94,7 @@ def initialize():
     with closing(db()) as con, con:
         collections_store.initialize(con)
         INDEX.initialize(con)
+        SEARCH.initialize(con)
         ReadingClock.initialize(con)
     SHELF.initialize()
     seed_illustrated_guide()
@@ -367,7 +370,85 @@ def page_data(page):
     return {"width":w,"height":h,"lines":lines}
 
 
+def pdf_links(page, sizes):
+    """The PDF's own links on one page: a place in the document, or a web address."""
+    w, h = page.rect.width, page.rect.height
+    links = []
+    link = page.first_link
+    while link:
+        current, link = link, link.next
+        # Unlike the text, MuPDF gives link boxes already turned with the page.
+        box = current.rect
+        if box.is_empty or not current.uri:
+            continue
+        rect = [box.x0/w, box.y0/h, box.x1/w, box.y1/h]
+        if current.is_external:
+            if epub_notes.web_link(current.uri):
+                links.append({"url": current.uri, "rect": rect})
+            continue
+        try:
+            # MuPDF reads both "#page=12&zoom=..." and named destinations, measuring y from the top.
+            target, _, y = page.parent.resolve_link(current.uri)
+        except (ValueError, TypeError, RuntimeError):
+            continue
+        if 0 <= target < len(sizes):
+            y = y / sizes[target][1] if sizes[target][1] and math.isfinite(y) else 0
+            links.append({"page": target, "y": max(0, min(1, y)), "rect": rect})
+    return links
+
+
+SEARCH_DOCS = {}  # PDFs held open while their text is read for search (used under LOCK)
+# The same text, in the same order, as page_data gives glyph by glyph, so search.js finds hits on the page.
+SEARCH_FLAGS = fitz.TEXTFLAGS_RAWDICT & ~fitz.TEXT_PRESERVE_IMAGES
+
+
+def search_layout(key):
+    """How the book is cut into pages now: "pdf", or the EPUB pagination and text size. Needs no LOCK."""
+    with closing(db()) as con:
+        row = con.execute("SELECT ext FROM books WHERE id=?", (key,)).fetchone()
+        if not row:
+            raise ValueError("书籍不存在。")
+        return "pdf" if row["ext"] == ".pdf" else PAGINATION + "|" + str(epub_font(con, key))
+
+
+def search_total(key):
+    with LOCK:
+        return len(page_layout(key)[0])
+
+
+def search_pages(key, layout, start, count):
+    """The text of `count` pages from `start`, for book_search (runs in its worker thread)."""
+    with LOCK:
+        if search_layout(key) != layout:
+            raise book_search.Stale()
+        if layout == "pdf":
+            # Opening a large PDF takes tens of milliseconds: keep it open until all its pages are read.
+            doc = SEARCH_DOCS.get(key)
+            if doc is None:
+                doc = SEARCH_DOCS[key] = fitz.open(BOOKS / (key + ".pdf"))
+            return [doc[n].get_text("text", flags=SEARCH_FLAGS) for n in range(start, start + count)]
+        sizes, ends = page_layout(key)
+        with open_book(key) as doc:
+            texts = []
+            for n in range(start, start + count):
+                if ends:
+                    chapter = bisect_right(ends, n)
+                    page = doc.load_page((chapter, n - (ends[chapter-1] if chapter else 0)))
+                else:
+                    page = doc.load_page(n)
+                texts.append(page.get_text("text", flags=SEARCH_FLAGS))
+            return texts
+
+
+def search_release(key):
+    with LOCK:
+        doc = SEARCH_DOCS.pop(key, None)
+        if doc is not None:
+            doc.close()
+
+
 INDEX = PageIndex(db,open_book,page_data,LOCK,DATA)
+SEARCH = book_search.BookSearch(db, search_layout, search_total, search_pages, search_release)
 SITES = WebsiteWindow()
 CLOCK = ReadingClock(db)
 OPENS = file_open.OpenQueue()
@@ -501,6 +582,18 @@ class Handler(BaseHTTPRequestHandler):
             prefs=json.loads(reader_settings.read_setting(db, "preferences") or "{}")
             SITES.show(DATA,prefs.get("customSiteUrl",""),body.get("brightness"),body.get("accent",""))
             return self.send_data(True)
+        if route == "/api/search-index":
+            # Start reading the book's text for search ahead of the first search.
+            entry = SEARCH.entry(str(body["book"]))
+            return self.send_data({"ready": entry.ready})
+        if route == "/api/open-link":
+            # A web link inside a book: open it in the system browser.
+            url = str(body.get("url", ""))
+            if not epub_notes.web_link(url) or len(url) > 4096:
+                raise ValueError("只能打开网页或邮件链接。")
+            if not webbrowser.open_new_tab(url):
+                raise ValueError("无法打开默认浏览器。")
+            return self.send_data(True)
         if route == "/api/open-project":
             if not webbrowser.open_new_tab(PROJECT_URL):
                 raise ValueError("无法打开默认浏览器，请复制项目地址后访问。")
@@ -566,6 +659,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_data(INDEX.status(key))
         if route == "/api/book-search":
             return self.send_data(INDEX.search(key,q.get("q","")))
+        if route == "/api/search":
+            return self.send_data(SEARCH.search(key,q.get("q","")))
         if route == "/api/export-pdf":
             return self.download_pdf(key)
         # Only the PyMuPDF work happens under LOCK. PNG encoding and the socket write run
@@ -617,8 +712,10 @@ class Handler(BaseHTTPRequestHandler):
             path = None if epub else latest_edit(key,n)
             if route == "/api/page":
                 info = page_data(p)
-                if epub:
-                    info["noteRefs"] = epub_notes.page_refs(doc,p,chapter,ends)
+                if doc.is_pdf:
+                    info["links"] = pdf_links(p, sizes)
+                else:
+                    info["noteRefs"], info["links"] = epub_notes.page_refs(doc,p,chapter if ends else None,ends)
                 if doc.is_pdf:
                     row=INDEX.cached(key,n)
                     if row is not None and row[0] is not None:

@@ -382,6 +382,38 @@ dialog #clockNotice {
     z-index:2;
 }
 
+/* The book's own links (pages.js buildPageLinks). The hand tool drags from them too; a tap follows them. */
+.paper>.pageLink,#viewport.handTool .paper>.pageLink {
+    position:absolute;
+    z-index:1;
+    min-width:0;
+    min-height:0;
+    padding:0;
+    border:0;
+    border-radius:3px;
+    background:transparent;
+    user-select:none;
+    touch-action:manipulation;
+    cursor:pointer;
+}
+
+#viewport.handTool .paper>.pageLink {
+    z-index:2;
+}
+
+.paper>.pageLink:focus-visible,.paper>.pageLink:hover {
+    background:color-mix(in srgb,var(--accent) 14%,transparent);
+}
+
+/* Highlighting and writing go straight through a link to the page. */
+.paper.linksOff>.pageLink {
+    pointer-events:none;
+}
+
+#viewport.handTool .paper.linksOff>.pageLink {
+    pointer-events:auto;
+}
+
 .desktopWindow .appbar {
     padding-right:0;
     user-select:none;
@@ -508,4 +540,58 @@ dialog #clockNotice {
 .paper .penPreview {
     pointer-events: none;
     opacity: .47;
+}
+
+/* Whole-book search (search.js): the 搜索 tab in the side panel, and the words marked on the page. */
+.searchPanel {
+    display:flex;
+    flex-direction:column;
+}
+
+.searchInput {
+    position:sticky;
+    top:0;
+    z-index:1;
+    margin:0 0 8px;
+    box-shadow:0 -12px 0 var(--side);
+}
+
+.searchStatus {
+    margin:0 6px 8px;
+    font-size:12px;
+    line-height:1.6;
+    color:var(--sub);
+}
+
+.searchHit .label {
+    font-weight:400;
+}
+
+.searchHit mark {
+    padding:0 1px;
+    border-radius:3px;
+    color:inherit;
+    font-weight:650;
+    background:color-mix(in srgb,#ffc531 55%,transparent);
+}
+
+.searchMarks {
+    position:absolute;
+    inset:0;
+    pointer-events:none;
+}
+
+.searchMarks span {
+    position:absolute;
+    border-radius:2px;
+    background:#ffd02e;
+    opacity:.45;
+    mix-blend-mode:multiply;
+}
+
+.searchMarks span.current {
+    background:#ff8a1f;
+    opacity:.6;
+    outline:2px solid #ff7a00;
+    outline-offset:1px;
 }

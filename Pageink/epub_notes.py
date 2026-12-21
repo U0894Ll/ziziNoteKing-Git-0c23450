@@ -11,6 +11,8 @@ NOTE_ID = re.compile(r"^(?:footnote|endnote|note|fn|en)[\W_]*\d", re.I)
 BLOCKS = {"p", "li", "aside", "dd", "dl", "div", "section", "blockquote"}
 # Text of a note marker: [1], (1), 【1】, ①, *, †...
 LABEL = re.compile(r"[\[\]【】()（）\d*†‡①-⑳]+")
+# ...or 注, 注1, [注释2]
+NOTE_LABEL = re.compile(r"[\[【(（]?注[释解]?\s*[\d①-⑳]*[\]】)）]?")
 
 def tag(node):
     return node.tag.rsplit("}", 1)[-1].lower()
@@ -187,46 +189,77 @@ def returns_to_marker(book, key):
     refs = chapter_links(book, member)
     return dest in refs and definition(book, *dest, refs[dest][1]) is not None
 
+def looks_like_note(book, key, label):
+    """A link marked as a note ref is only a note if it reads like one or leads to one.
+    Some books mark every line of their contents as a note ref."""
+    return bool(LABEL.fullmatch(label) or NOTE_LABEL.fullmatch(label) or len(label) == 1
+                or NOTE_ID.match(key[1]) or definition(book, *key, False) is not None)
+
+def web_link(uri):
+    """Only web pages and mail addresses leave the reader, in the system browser."""
+    return urlsplit(uri or "").scheme.lower() in {"http", "https", "mailto"}
+
 def page_refs(doc, page, chapter, ends):
-    """Both hit boxes and destinations come from the current font-size layout."""
+    """The links on one EPUB/MOBI page, as (notes, links).
+
+    notes: note markers (with the note's text) and the numbers in front of notes that lead back.
+    links: everything else the book links to, a place in the book or a web address.
+    Both hit boxes and destinations come from the current font-size layout.
+    """
+    notes, links = [], []
     link = page.first_link
     if not link:
-        return []
-    notes = []
+        return notes, links
+    member, refs = None, {}
     try:
-        member = spine(doc.name)[chapter]
-        refs = chapter_links(doc.name, member)
+        if ends:
+            member = spine(doc.name)[chapter]
+            refs = chapter_links(doc.name, member)
     except (KeyError,IndexError,ET.ParseError,BadZipFile,ValueError,AttributeError):
-        return notes
+        member, refs = None, {}
+    w,h = page.rect.width,page.rect.height
     while link:
         current,link = link,link.next
         uri = current.uri
+        r = current.rect
         # MuPDF also reports an empty box for a marker's inner <sup>; it cannot be tapped.
-        if not uri or current.is_external or current.rect.is_empty:
+        if not uri or r.is_empty:
             continue
-        # MuPDF gives the path inside the book; fall back to reading it as relative to this chapter.
-        key = target("",uri)
-        if key not in refs and target(member,uri) in refs:
-            key = target(member,uri)
-        label,explicit = refs.get(key, ("",False))
+        box = [r.x0/w,r.y0/h,r.x1/w,r.y1/h]
+        if current.is_external:
+            if web_link(uri):
+                links.append(dict(url=uri,rect=box))
+            continue
+        label,body,back = "",None,False
         try:
-            body = definition(doc.name,*key,explicit) if key in refs else None
-            # A note's own number links back to its marker: no bubble, it just jumps back.
-            # Marker and number may link to each other ([1] <-> [1]): the side that leads into
-            # a note-like block (class="footnote"...) is the marker, the other one goes back.
-            back = ((body is None or explicit and definition(doc.name,*key,False) is None)
-                    and returns_to_marker(doc.name,key))
-            if back:
-                body = None
-            elif body is None:
-                continue
-            (ch, offset), _, y = doc.resolve_link(uri,chapters=True)
-            if not (0 <= ch < len(ends) and 0 <= offset < ends[ch] - (ends[ch-1] if ch else 0)):
-                continue
+            if member is not None:
+                # MuPDF gives the path inside the book; fall back to reading it as relative to this chapter.
+                key = target("",uri)
+                if key not in refs and target(member,uri) in refs:
+                    key = target(member,uri)
+                label,explicit = refs.get(key, ("",False))
+                body = definition(doc.name,*key,explicit) if key in refs else None
+                # A note's own number links back to its marker: no bubble, it just jumps back.
+                # Marker and number may link to each other ([1] <-> [1]): the side that leads into
+                # a note-like block (class="footnote"...) is the marker, the other one goes back.
+                back = ((body is None or explicit and definition(doc.name,*key,False) is None)
+                        and returns_to_marker(doc.name,key))
+                if back or body is not None and not looks_like_note(doc.name,key,label):
+                    body = None
+            if ends:
+                (ch, offset), _, y = doc.resolve_link(uri,chapters=True)
+                if not (0 <= ch < len(ends) and 0 <= offset < ends[ch] - (ends[ch-1] if ch else 0)):
+                    continue
+                spot = (ends[ch-1] if ch else 0)+offset
+            else:
+                spot, _, y = doc.resolve_link(uri)
+                if not 0 <= spot < len(doc):
+                    continue
         except (KeyError, IndexError, ET.ParseError, BadZipFile, ValueError, TypeError, RuntimeError):
             continue
-        r = current.rect
-        w,h = page.rect.width,page.rect.height
-        notes.append(dict(label=label,body=body,back=back,page=(ends[ch-1] if ch else 0)+offset,
-                          y=max(0,min(1,y/h)),rect=[r.x0/w,r.y0/h,r.x1/w,r.y1/h]))
-    return notes
+        place = dict(page=spot,y=max(0,min(1,y/h)),rect=box)
+        if body is not None or back:
+            notes.append(dict(label=label,body=body,back=back,**place))
+        else:
+            links.append(place)
+    return notes, links

@@ -14,7 +14,7 @@ function recognizeSurface(s){
         if(s.controller.signal.aborted||mountedPages.get(s.page)!==s)return;
         if(result.lines!==null)s.meta.lines=result.lines;
         s.meta.needsOcr=false;s.meta.recognized=result.lines!==null;s.ocrError='';
-        buildText(s);fitText(s);paintMode(s);
+        buildText(s);markSearch(s);fitText(s);paintMode(s);
         if(s===activeSurface){state.meta=s.meta;control.title='本页可选字、划重点；打开全文搜索'}
     })().finally(()=>{s.ocrRequest=null});
     return s.ocrRequest;
@@ -72,8 +72,3 @@ function recognitionDialog(){
     current(false).catch(e=>say(e.message));action(poll)();input.focus();
 }
 $('#ocrOpen').onclick=recognitionDialog;
-document.addEventListener('keydown',e=>{
-    if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='f'&&!$('#dialog').open&&$('#home').hidden&&state.book?.ext==='.pdf'){
-        e.preventDefault();recognitionDialog();
-    }
-});

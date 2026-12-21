@@ -64,6 +64,8 @@ function paintMode(s){
     if(state.mode!=='highlight')s.node.classList.remove('penContact');
     const drawing=isShape(state.mode)||['ink','erase'].includes(state.mode)||(state.mode==='highlight'&&!isEpubBook()&&(state.free||!s.meta.lines.length));
     s.node.classList.toggle('drawing',drawing);
+    // The book's own links answer in the reading and hand tools; highlighting and writing pass through them.
+    s.node.classList.toggle('linksOff',!['read','hand'].includes(state.mode));
     renderMarks(s);
 }
 function markActive(s){
@@ -123,12 +125,35 @@ function mountPage(node){
         if(s.controller.signal.aborted)return;
         s.meta=meta;img.alt='第 '+(n+1)+' 页';ink.setAttribute('viewBox','0 0 '+meta.width+' '+meta.height);
         if(s===activeSurface)state.meta=meta;
-        buildText(s);buildFootnoteButtons(s);fitText(s);paintMode(s);autoRecognize(s);
+        buildText(s);buildFootnoteButtons(s);buildPageLinks(s);markSearch(s);fitText(s);paintMode(s);autoRecognize(s);
     })().catch(e=>{
         if(s.controller.signal.aborted)return;
         say(e.message);const retry=button('重新载入第 '+(n+1)+' 页','pill',async()=>{const active=activeSurface===s;unmount(s);const fresh=mountPage(slotForPage(n));if(active)markActive(fresh);await fresh.ready});node.append(retry);
     });
     return s;
+}
+// Go to a place in the book: a page, and how far down it (0-1) to line up `margin` pixels below the top.
+async function goToSpot(page,y,margin=16){
+    const book=state.book;
+    await jump(page);
+    const surface=mountedPages.get(page);
+    if(state.book!==book||!surface)return;
+    const paper=surface.node.getBoundingClientRect();
+    viewport.scrollTop+=paper.top+y*paper.height-viewport.getBoundingClientRect().top-margin;
+    viewport.focus({preventScroll:true});
+}
+// The book's own links (contents, cross references, web addresses) over the page image.
+function buildPageLinks(surface){
+    for(const link of surface.meta.links||[]){
+        const [x,y,u,v]=link.rect;
+        const anchor=el('button','pageLink');
+        anchor.type='button';
+        const label=link.url?'打开网页 '+link.url:'跳到书中链接的位置';
+        anchor.setAttribute('aria-label',label);anchor.title=label;
+        Object.assign(anchor.style,{left:x*100+'%',top:y*100+'%',width:(u-x)*100+'%',height:(v-y)*100+'%'});
+        anchor.onclick=action(()=>link.url?post('open-link',{url:link.url}):goToSpot(link.page,link.y));
+        surface.node.append(anchor);
+    }
 }
 function updateSize(preview=false){
     if(!pageFlow&&!slots.length)return;

@@ -60,6 +60,12 @@
 - 文件管理器「打开方式」：`launcher.cs` 把文件路径传给 `start.pyw`，`file_open.py` 负责导入、交给已打开的窗口（`instance.json` + `/api/remote-open`），页面用 `/api/wait-open` 长轮询接收。
 - 新增前端文件：要同时加进 `reader.py` 的 `STATIC` 白名单和 `web/index.html`，否则会 404。
 - 新增批注类型或工具模式：`reader.py` 的 `/api/mark` 和 `reader_settings.save_settings` 里各有一份白名单。
+- 书里自带的链接：`/api/page` 的 `links`（PDF 由 `reader.py` 的 `pdf_links`，EPUB/MOBI 由 `epub_notes.page_refs`），前端 `pages.js` 的 `buildPageLinks` 盖上透明按钮，只在阅读和抓手模式下能点。
+  PDF 链接的位置 MuPDF 已经按页面旋转转好，不像文字要再乘 `rotation_matrix`；跳转目标统一用 `resolve_link` 求，`get_links` 里命名目标的 y 是从页底量的。
+  EPUB 里标成注释的链接，读起来不像注释编号、目标也不像注释时按普通链接处理（有的书把目录每一行都标成 noteref）。
+- 全书搜索（侧栏「搜索」、Ctrl+F）：`book_search.py` 在后台线程里把每页文字读一遍，压缩后存进 `book_text` 表，并给最近两本书各留一份在内存里，所以每次搜索只要几毫秒。打开书 2.5 秒后会先读一遍（低配模式不读）。
+  EPUB 按「分页引擎 + 字号」存，换字号后会重读。扫描版 PDF 用 OCR 识别过的页会并进来。
+  后台用的文字和 `page_data` 的字形必须同一顺序（`SEARCH_FLAGS`），`book_search.folded` 和 `search.js` 的 `foldSearch` 也必须一致（去空白、不分大小写、全角字母数字当半角、一个字对一个字），前端才能在页面上标出第几处。
 - 撤销与重做：`saveMark` 传同一个 `group` 的修改（如橡皮擦一次划过的多笔）会作为一步撤销；`state.future` 是重做栈，任何新的批注修改都会清空它。
 - 打包只收 `Pageink/*.py`、`Pageink/web/*` 和指定文件。新增子文件夹或其他类型的文件，要同步修改 `tools/build_deb.py` 和 `packaging/build_windows.py`。
 - Linux 与 Windows 两条路径都要顾及，Windows 专有调用（`ctypes.windll`、`.exe`）要放在 `os.name == "nt"` 分支里。

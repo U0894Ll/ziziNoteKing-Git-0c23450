@@ -163,6 +163,7 @@ function renderList() {
     if (state.tab === 'toc') return renderContents(holder, state.book.toc);
     displayedToc = null;
     highlightedChapter = null;
+    if (state.tab === 'search') return renderSearchTab(holder);
     holder.replaceChildren();
     const bookmarks = state.tab === 'bookmark';
     const marks = state.book.marks.filter(mark => bookmarks ? mark.kind === 'bookmark' : noteVisible(mark))
@@ -196,6 +197,7 @@ async function openBook(id) {
     $('#bookTitle').textContent = book.title;
     $('#bookMeta').textContent = book.ext.slice(1).toUpperCase() + '　·　' + book.pages + ' 页';
     document.title = book.title + ' · 滋滋笔记大王';
+    searchBookOpened(book);
     await jump(book.page, true);
 }
 function absolute(p,meta=state.meta){return [p[0]*meta.width,p[1]*meta.height]}

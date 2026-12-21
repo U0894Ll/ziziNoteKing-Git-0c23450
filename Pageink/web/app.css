@@ -259,7 +259,8 @@ aside {
     flex:1;
     border-radius:24px;
     font-size:13px;
-    padding:7px;
+    padding:7px 2px;
+    white-space:nowrap;
 }
 
 .tabs button.active {

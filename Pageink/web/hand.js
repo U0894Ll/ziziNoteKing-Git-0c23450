@@ -133,7 +133,7 @@ viewport.addEventListener('pointerdown', event => {
     stopHandGlide();
     const middle = event.button === 1 && event.pointerType === 'mouse';
     // EPUB note marks sit on the page; the hand still drags from them, and a plain tap opens the note.
-    const note = middle ? null : event.target.closest('.epubRef');
+    const note = middle ? null : event.target.closest('.epubRef,.pageLink');
     if (!(middle || (handActive() && event.button === 0)) || draft || handDrag ||
         event.pointerType === 'touch' || (!middle && !note && event.target.closest('button'))) return;
     event.preventDefault();
