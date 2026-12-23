@@ -66,7 +66,13 @@
 - 全书搜索（侧栏「搜索」、Ctrl+F）：`book_search.py` 在后台线程里把每页文字读一遍，压缩后存进 `book_text` 表，并给最近两本书各留一份在内存里，所以每次搜索只要几毫秒。打开书 2.5 秒后会先读一遍（低配模式不读）。
   EPUB 按「分页引擎 + 字号」存，换字号后会重读。扫描版 PDF 用 OCR 识别过的页会并进来。
   后台用的文字和 `page_data` 的字形必须同一顺序（`SEARCH_FLAGS`），`book_search.folded` 和 `search.js` 的 `foldSearch` 也必须一致（去空白、不分大小写、全角字母数字当半角、一个字对一个字），前端才能在页面上标出第几处。
-- 撤销与重做：`saveMark` 传同一个 `group` 的修改（如橡皮擦一次划过的多笔）会作为一步撤销；`state.future` 是重做栈，任何新的批注修改都会清空它。
+- 手写是涂鸦，不是笔记（用户要的是 SAI 2 的手感，不要 OneNote 那种一笔一个元素）：手写笔 `ink`、自由荧光笔 `marker`、橡皮擦 `wipe` 都由 `web/ink-stroke.js` 按先后画在每页的一张画布上，用 `isPaint` 判断。
+  它们不能点选、没有右键菜单和批注窗口，也不进笔记列表和 Markdown；只有旧版本里打过字的笔迹还列出来，免得丢字。不要再给单独一笔加这类功能。
+  数据库里存的是笔的走法（`marks` 表，按 `rowid` 即先后顺序重画），所以放大后依然清晰。顺序不能乱，否则橡皮擦会擦错：成批删除时从最新的删起，撤销才能按原顺序放回。
+  `points` 第三个数：有 `widths` 的是笔尖粗细比例，没有的是旧笔迹的压感（`nibShare`）。
+  橡皮擦只擦手写；划过的地方没有手写时，才把碰到的高亮和图形整个去掉。
+  导出 PDF 时由 `pdf_export.py` 的 `place_paint` 画成一层平面图画（擦掉的部分用蒙版遮住），曲线算法要和 `ink-stroke.js` 的 `paintSpots` 保持一致。
+- 撤销与重做：`saveMark` 传同一个 `group` 的修改（如「清空本页手写」）会作为一步撤销；`state.future` 是重做栈，任何新的批注修改都会清空它。
 - 打包只收 `Pageink/*.py`、`Pageink/web/*` 和指定文件。新增子文件夹或其他类型的文件，要同步修改 `tools/build_deb.py` 和 `packaging/build_windows.py`。
 - Linux 与 Windows 两条路径都要顾及，Windows 专有调用（`ctypes.windll`、`.exe`）要放在 `os.name == "nt"` 分支里。
 - `ocr_engine.cs` 直接往标准输出和标准错误写 UTF-8，不要再用 `Console.OutputEncoding`：没有控制台窗口时它会崩溃，1.2.9 及以前的 Windows 版 OCR 都因此失效。
@@ -76,6 +82,8 @@
 - 数位笔在 Chromium/WebView2 里按手指处理：只要 `touch-action` 允许平移，笔一拖动，浏览器就会接管成自己的滚动，并给我们发 `pointercancel`。
   要自己处理笔的拖动，得在笔悬停时就把 `touch-action` 设成 `none`（落笔那一刻才设就来不及了）。
   抓手用的是 `hand.js` 的 `penNear`，笔划荧光用的是 `pen-highlight.js` 的 `penContact`。用户的数位板按笔上报（没开「兼容以鼠标上报的数位板」）。
+- 空格只归抓手：`hand.js` 在捕获阶段拦下空格，不让它按下有焦点的按钮（关掉窗口后焦点会回到「设置」这类按钮上）。只有正在打字的输入框和打开的对话框里保留空格原来的作用。
+  鼠标中键在 Windows 上留给浏览器自带的自动滚动，不要对中键的 `pointerdown` / `mousedown` 调用 `preventDefault`；Linux 的浏览器没有这个功能，才用中键拖动书页。
 - 用内置浏览器测试时，窗口不在屏幕上，`requestAnimationFrame` 几乎不跑。测惯性滑行这类动画，要临时把它换成 16 ms 的定时器。
 
 ## 本地运行与测试

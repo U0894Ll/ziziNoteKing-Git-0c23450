@@ -3,7 +3,8 @@ const $=s=>document.querySelector(s);
 const $$=s=>[...document.querySelectorAll(s)];
 const svgNS='http://www.w3.org/2000/svg';
 const state={book:null,page:0,meta:null,books:[],tab:'toc',mode:'read',zoom:1,history:[],future:[],version:0,theme:'iris',sai:'',showEdited:true,free:false};
-const brush={ink:{color:'#373042',size:2.2,pressure:true,presets:[]},highlight:{color:'#eed55f',size:14}};
+// Pen: floor is the thinnest line in percent of the size, steady the hand steadying (0-15), as in SAI 2.
+const brush={ink:{color:'#373042',size:2.2,pressure:true,floor:20,steady:3,presets:[]},highlight:{color:'#eed55f',size:14},eraser:{size:14,pressure:true}};
 let draft=null,selection=null,noticeTimer=null,activeChapter=-1;
 const touches=new Map();
 function isEpubBook(book=state.book){return book?.ext==='.epub'}
@@ -89,16 +90,17 @@ function buildText(surface) {
 function getBrush(){return brush[(state.mode==='ink'||isShape(state.mode))?'ink':'highlight']}
 function setMode(mode){
     if(isEpubBook()&&!['read','hand','highlight'].includes(mode))mode='read';
-    if(mode!=='ink')inkPanel.hidePopover();
-    state.mode=mode;clearSelection();draft=null;
+    if(mode!==state.mode)inkPanel.hidePopover();
+    clearSelection();dropDraft();state.mode=mode;
     if(!handActive())endHandDrag();
     syncModeButtons();
+    updateNibCursor(parseFloat(viewport.style.getPropertyValue('--paper-width')));
     $('.swatch').style.background=getBrush().color;
     for(const surface of mountedPages.values())if(surface.meta)paintMode(surface);
 
 }
 $$('[data-mode]').forEach(b=>b.onclick=action(event=>{
-    if(b.dataset.mode==='ink' && openPenOnRepeat(event))return;
+    if(['ink','erase'].includes(b.dataset.mode) && openPenOnRepeat(event,b.dataset.mode))return;
     if(event.detail) viewport.focus({preventScroll:true});
     return chooseMode(b.dataset.mode);
 }));
@@ -169,17 +171,23 @@ function renderList() {
     const marks = state.book.marks.filter(mark => bookmarks ? mark.kind === 'bookmark' : noteVisible(mark))
         .sort((a, b) => a.page - b.page);
     for (const mark of marks) {
-        const glyph = bookmarks ? 'bookmark' : mark.kind === 'ink' ? 'pen' : 'note';
         const row = listRow(mark.note || label(mark), mark.page + 1, async () => {
             await jump(mark.page);
             if (!bookmarks) noteDialog(mark.id);
-        }, mark.page === state.page, glyph);
+        }, mark.page === state.page, bookmarks ? 'bookmark' : 'note');
         holder.append(row);
     }
     if (!marks.length) holder.append(el('p', 'empty', bookmarks
         ? '点击书页右上角的书签，收藏当前页。' : '当前筛选下没有笔记。可在设置中调整显示类型。'));
 }
 $$('[data-tab]').forEach(b=>b.onclick=()=>{state.tab=b.dataset.tab;updateStatus()});
+// Double-click 目录: bring the chapter being read back to the middle of the list.
+$('[data-tab=toc]').ondblclick=()=>{
+    const holder=$('#sideList'),row=highlightedChapter;
+    if(!row){holder.scrollTop=0;return}
+    const list=holder.getBoundingClientRect(),place=row.getBoundingClientRect();
+    holder.scrollTop+=place.top-list.top-(list.height-place.height)/2;
+};
 async function openBook(id) {
     // Let pending annotation and position writes for the previous book land first.
     await pendingMarkWrites;
@@ -201,30 +209,12 @@ async function openBook(id) {
     await jump(book.page, true);
 }
 function absolute(p,meta=state.meta){return [p[0]*meta.width,p[1]*meta.height]}
-function strokeShape(m,meta=state.meta){
-    if(isShape(m.kind))return geometryShape(m,meta);
-    if(m.kind==='ink' && typeof m.pressure==='boolean')return makeInkStroke(m,meta).node;
-    const pts=m.points.map(p=>absolute(p,meta));const width=m.size*meta.width/600;
-    if(m.kind==='marker'){
-        if(pts.length===1)pts.push([pts[0][0]+.01,pts[0][1]]);
-        return svg('polyline',{points:pts.map(p=>p.join(',')).join(' '),fill:'none',stroke:m.color,'stroke-width':width,'stroke-linecap':'round','stroke-linejoin':'round',opacity:.46});
-    }
-    const left=[],right=[];
-    for(let i=0;i<pts.length;i++){
-        const a=pts[Math.max(0,i-1)],b=pts[Math.min(pts.length-1,i+1)],p=pts[i];
-        const dx=b[0]-a[0],dy=b[1]-a[1],len=Math.hypot(dx,dy)||1;
-        const radius=width*(.3+.7*(m.points[i][2]??.5))*.5;
-        if(pts.length===1)return svg('circle',{cx:p[0],cy:p[1],r:radius,fill:m.color});
-        left.push([p[0]-dy/len*radius,p[1]+dx/len*radius]);right.push([p[0]+dy/len*radius,p[1]-dx/len*radius]);
-    }
-    return svg('polygon',{points:left.concat(right.reverse()).map(p=>p.join(',')).join(' '),fill:m.color});
-}
 function renderMarks(surface=mountedPages.get(state.page)){
     if(!surface?.meta)return;const layer=surface.ink,hit=surface.hit;layer.replaceChildren();hit.replaceChildren();
     const highlights=svg('g',{opacity:.47});
     layer.append(highlights);
     for(const m of marksOnPage(surface.page)){
-        if(m.kind==='bookmark')continue;
+        if(m.kind==='bookmark'||isPaint(m.kind))continue;
         if(isTextMark(m.kind)){
             if(m.kind!=='highlight') layer.append(textLineShape(m,surface.meta));
             else highlights.append(highlightShape(m.rects,surface.meta.width,surface.meta.height,m.color));
@@ -233,12 +223,13 @@ function renderMarks(surface=mountedPages.get(state.page)){
                 Object.assign(target.style,{left:x*100+'%',top:y*100+'%',width:(x2-x)*100+'%',height:(y2-y)*100+'%'});hit.append(target);
             }
         }else{
-            const shape=strokeShape(m,surface.meta);if(isShape(m.kind))shape.dataset.markId=m.id;
-            if((m.kind==='marker'||isShape(m.kind))&&!surface.node.classList.contains('drawing')){shape.style.pointerEvents='stroke';shape.style.cursor='pointer';shape.onclick=()=>noteDialog(m.id)}
+            const shape=geometryShape(m,surface.meta);shape.dataset.markId=m.id;
+            if(!surface.node.classList.contains('drawing')){shape.style.pointerEvents='stroke';shape.style.cursor='pointer';shape.onclick=()=>noteDialog(m.id)}
             layer.append(shape);
         }
     }
-    if(draft?.mark&&surface.page===state.page)layer.append(draft.node)
+    if(draft?.mark&&surface.page===state.page)layer.append(draft.node);
+    renderPaint(surface);
 }
 function pos(e,r=activeSurface.node.getBoundingClientRect()){return [Math.max(0,Math.min(1,(e.clientX-r.left)/r.width)),Math.max(0,Math.min(1,(e.clientY-r.top)/r.height)),e.pointerType==='pen'?e.pressure||.15:.75]}
 function markHit(m,p,surface){
@@ -249,9 +240,7 @@ function markHit(m,p,surface){
         const shape=surface.ink.querySelector('[data-mark-id="'+CSS.escape(m.id)+'"]');
         return shape?.isPointInStroke(new DOMPoint(x,y));
     }
-    if(!m.points)return false;
-    let a=absolute(m.points[0],meta);const threshold=Math.max(5,m.size*meta.width/1200+2);
-    for(const v of m.points){const b=absolute(v,meta);if(pointToSegment([x,y],a,b)<=threshold)return true;a=b}return false;
+    return false;
 }
 function atPoint(p,surface=activeSurface){
     return marksOnPage(surface.page).reverse().find(m=>markHit(m,p,surface));
@@ -266,50 +255,23 @@ function segmentGap(a,b,c,d){
     if(side(a,b,c)!==side(a,b,d)&&side(c,d,a)!==side(c,d,b))return 0;
     return Math.min(pointToSegment(a,c,d),pointToSegment(b,c,d),pointToSegment(c,a,b),pointToSegment(d,a,b));
 }
-// Page-fraction bounding box of a pen or marker stroke, kept while the mark object lives.
-const strokeBoxes=new WeakMap();
-function strokeBox(m){
-    let box=strokeBoxes.get(m);
-    if(!box){
-        box=[1,1,0,0];
-        for(const [x,y] of m.points)box=[Math.min(box[0],x),Math.min(box[1],y),Math.max(box[2],x),Math.max(box[3],y)];
-        strokeBoxes.set(m,box);
-    }
-    return box;
-}
-// Marks the eraser touched while moving from a to b (page fractions).
-function marksAlong(a,b,surface){
-    const meta=surface.meta,from=absolute(a,meta),to=absolute(b,meta);
-    const steps=Math.max(1,Math.ceil(Math.hypot(to[0]-from[0],to[1]-from[1])/4));
-    return marksOnPage(surface.page).filter(m=>{
-        if(m.kind==='bookmark')return false;
-        if(!m.points||isShape(m.kind)){
-            for(let i=0;i<=steps;i++){const t=i/steps;if(markHit(m,[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t],surface))return true}
-            return false;
+// The highlights, underlines and shapes a stroke passes over.
+function marksUnder(stroke,surface){
+    const marks=marksOnPage(surface.page).filter(m=>isTextMark(m.kind)||isShape(m.kind)),found=new Set();
+    let last=stroke.points[0];
+    for(const point of stroke.points){
+        const from=absolute(last,surface.meta),to=absolute(point,surface.meta);
+        const steps=Math.max(1,Math.ceil(Math.hypot(to[0]-from[0],to[1]-from[1])/4));
+        for(let i=1;i<=steps;i++){
+            const at=[0,1].map(k=>last[k]+(point[k]-last[k])*i/steps);
+            for(const m of marks)if(!found.has(m)&&markHit(m,at,surface))found.add(m);
         }
-        const threshold=Math.max(5,m.size*meta.width/1200+2),box=strokeBox(m);
-        const padX=threshold/meta.width,padY=threshold/meta.height;
-        if(Math.max(a[0],b[0])<box[0]-padX||Math.min(a[0],b[0])>box[2]+padX||
-           Math.max(a[1],b[1])<box[1]-padY||Math.min(a[1],b[1])>box[3]+padY)return false;
-        let p=absolute(m.points[0],meta);
-        if(m.points.length===1)return segmentGap(p,p,from,to)<=threshold;
-        for(let i=1;i<m.points.length;i++){const q=absolute(m.points[i],meta);if(segmentGap(p,q,from,to)<=threshold)return true;p=q}
-        return false;
-    });
-}
-// The eraser end of a pen, or the eraser tool: every mark it passes over goes, as one undo step.
-function penEraser(e){return e.pointerType==='pen'&&(e.button===5||(e.buttons&32)!==0)}
-function startErase(surface,e){
-    draft={pointer:e.pointerId,type:e.pointerType,start:[e.clientX,e.clientY],erase:{group:crypto.randomUUID(),last:null}};
-    eraseTo(surface,draft,pos(e,surface.node.getBoundingClientRect()));
-}
-function eraseTo(surface,stroke,point){
-    const last=stroke.erase.last||point;
-    stroke.erase.last=point;
-    for(const m of marksAlong(last,point,surface)){
-        saveMark(m,{remove:true,group:stroke.erase.group}).catch(error=>say(error.message));
+        last=point;
     }
+    return [...found];
 }
+// The eraser end of a pen erases in every tool.
+function penEraser(e){return e.pointerType==='pen'&&(e.button===5||(e.buttons&32)!==0)}
 function bindInput(surface){
 bindPenHighlight(surface);
 const ink=surface.ink;
@@ -319,21 +281,21 @@ surface.node.addEventListener('pointerdown',e=>{
     e.preventDefault();e.stopPropagation();
     touches.clear();lastPenContact=performance.now();
     surface.node.setPointerCapture(e.pointerId);
-    startErase(surface,e);
+    beginPaint(surface,e,'wipe');
 },true);
 surface.node.addEventListener('pointermove',e=>{
-    if(!draft?.erase||e.pointerId!==draft.pointer)return;
-    lastPenContact=performance.now();
-    const bounds=surface.node.getBoundingClientRect();
-    const batch=e.getCoalescedEvents?.();
-    for(const pt of batch?.length?batch:[e])eraseTo(surface,draft,pos(pt,bounds));
+    if(!draft?.paint||e.pointerId!==draft.pointer)return;
+    if(e.pointerType==='pen')lastPenContact=performance.now();
+    draft.paint.move(e);
 },true);
 for(const type of ['pointerup','pointercancel','lostpointercapture']){
-    surface.node.addEventListener(type,e=>{
-        if(!draft?.erase||e.pointerId!==draft.pointer)return;
-        const stroke=draft;draft=null;
-        if(type==='pointerup')eraseTo(surface,stroke,pos(e,surface.node.getBoundingClientRect()));
-    },true);
+    surface.node.addEventListener(type,action(async e=>{
+        if(!draft?.paint||e.pointerId!==draft.pointer)return;
+        // A cancelled touch was a palm or the start of a pinch; a cancelled pen keeps what it wrote.
+        if(type!=='pointerup'&&e.pointerType==='touch'){dropDraft();return}
+        const {paint}=draft;draft=null;
+        await paint.finish(type==='pointerup'?e:null);
+    }),true);
 }
 
 ink.onpointerdown=e=>{
@@ -343,20 +305,14 @@ ink.onpointerdown=e=>{
     if(e.pointerType==='pen'){touches.clear();lastPenContact=performance.now()}
     ink.setPointerCapture(e.pointerId);
     if(e.pointerType==='touch'&&(!state.fingerInk||draft?.type==='pen')){touches.set(e.pointerId,[e.clientX,e.clientY]);return}
+    // A pen landing beside a resting finger or palm takes over.
+    if(e.pointerType==='pen'&&draft?.type==='touch')dropDraft();
     if(draft)return;
-    if(state.mode==='erase'){startErase(surface,e);return}
-    const b=getBrush(), pen=state.mode==='ink';
-    const p=pen?inkSample(e,surface.node.getBoundingClientRect(),b.pressure):pos(e);
-    const prior=pen?null:atPoint(p);
-    draft={pointer:e.pointerId,type:e.pointerType,start:[e.clientX,e.clientY],prior,mark:state.mode==='erase'?null:{kind:isShape(state.mode)?state.mode:state.mode==='ink'?'ink':'marker',color:b.color,size:b.size,points:[p]}};
-    if(draft.mark){
-        if(pen){
-            draft.mark.pressure=b.pressure;
-            draft.live=makeInkStroke(draft.mark,surface.meta);
-            draft.node=draft.live.node;
-        }else draft.node=strokeShape(draft.mark,surface.meta);
-        ink.append(draft.node);
-    }
+    if(!isShape(state.mode)){beginPaint(surface,e,{ink:'ink',erase:'wipe'}[state.mode]||'marker');return}
+    const b=getBrush(),p=pos(e);
+    draft={pointer:e.pointerId,type:e.pointerType,start:[e.clientX,e.clientY],prior:atPoint(p),mark:{kind:state.mode,color:b.color,size:b.size,points:[p]}};
+    draft.node=geometryShape(draft.mark,surface.meta);
+    ink.append(draft.node);
 };
 ink.onpointermove=e=>{
     // A hovering pen counts too: a palm usually lands just before the nib touches.
@@ -366,47 +322,28 @@ ink.onpointermove=e=>{
         if(touches.size===1){if(!panLocked('x'))v.scrollLeft+=prev[0]-e.clientX;if(!panLocked('y'))v.scrollTop+=prev[1]-e.clientY}
         touches.set(e.pointerId,[e.clientX,e.clientY]);return;
     }
-    if(!draft||e.pointerId!==draft.pointer||!draft.mark)return;
-    if(isShape(draft.mark.kind))draft.mark.points.length=1;
-    if(draft.live)draft.ahead=(e.getPredictedEvents?.()||[]).map(pt=>pos(pt,surface.node.getBoundingClientRect()));
-    const bounds=surface.node.getBoundingClientRect();
-    const batch=isShape(draft.mark.kind)?null:e.getCoalescedEvents?.();
-    for(const pt of batch?.length?batch:[e]){
-        if(draft.live){
-            const last=draft.mark.points.at(-1);
-            const sample=inkSample(pt,bounds,draft.mark.pressure,last);
-            if(sample[0]===last[0]&&sample[1]===last[1])continue;
-            if(Math.hypot(pt.clientX-draft.start[0],pt.clientY-draft.start[1])>=5)draft.traveled=true;
-            draft.mark.points.push(sample);
-        }else draft.mark.points.push(pos(pt,bounds));
-    }
+    if(!draft?.mark||e.pointerId!==draft.pointer)return;
+    draft.mark.points=[draft.mark.points[0],pos(e)];
     const stroke=draft;
     if(!stroke.frame)stroke.frame=requestAnimationFrame(()=>{
         stroke.frame=0;
         if(draft!==stroke||surface!==activeSurface)return;
-        if(stroke.live){stroke.live.append();stroke.live.predict(stroke.ahead||[]);return}
-        const node=strokeShape(stroke.mark,surface.meta);stroke.node?.replaceWith(node);stroke.node=node;
+        const node=geometryShape(stroke.mark,surface.meta);stroke.node.replaceWith(node);stroke.node=node;
     });
 };
 ink.onpointerup=action(async e=>{
-    touches.delete(e.pointerId);if(!draft||draft.pointer!==e.pointerId||draft.erase)return;const d=draft;draft=null;
-    const short=!d.traveled && Math.hypot(e.clientX-d.start[0],e.clientY-d.start[1])<5;
-    if(short&&d.live)d.prior=atPoint(d.mark.points[0],surface);
-    if(short&&d.prior&&d.prior.kind!=='ink'){renderMarks();noteDialog(d.prior.id);return}
-    if(isShape(d.mark.kind)){
-        if(short){renderMarks();return}
-        const end=pos(e), start=d.mark.points[0];
-        if(d.mark.kind!=='arrow' && (end[0]===start[0] || end[1]===start[1])){renderMarks();return}
-        d.mark.points=[start,end];
-    }else if(d.live){
-        const last=d.mark.points.at(-1);
-        const end=inkSample(e,surface.node.getBoundingClientRect(),d.mark.pressure,last,true);
-        if(last[0]!==end[0]||last[1]!==end[1])d.mark.points.push(end);
-        d.live.append();d.live.finish();
-    }else if(!short)d.mark.points.push(pos(e));
-    await addMark(d.mark,d.live?.node);
+    touches.delete(e.pointerId);if(!draft?.mark||draft.pointer!==e.pointerId)return;const d=draft;draft=null;
+    if(Math.hypot(e.clientX-d.start[0],e.clientY-d.start[1])<5){
+        renderMarks();
+        if(d.prior)noteDialog(d.prior.id);
+        return;
+    }
+    const end=pos(e),start=d.mark.points[0];
+    if(d.mark.kind!=='arrow'&&(end[0]===start[0]||end[1]===start[1])){renderMarks();return}
+    d.mark.points=[start,end];
+    await addMark(d.mark);
 });
-ink.onlostpointercapture=ink.onpointercancel=e=>{touches.delete(e.pointerId);if(draft?.pointer===e.pointerId&&!draft.erase){draft=null;renderMarks()}};
+ink.onlostpointercapture=ink.onpointercancel=e=>{touches.delete(e.pointerId);if(draft?.mark&&draft.pointer===e.pointerId)dropDraft()};
 }
 let lastPenContact=-Infinity;
 $('#zoomIn').onclick = () => changeZoom(state.zoom + .15);
@@ -439,6 +376,11 @@ document.onkeydown = e => {
         action(undo)();
         return;
     }
+    // [ and ] change the size of the pen or eraser, as in SAI 2.
+    if (['BracketLeft', 'BracketRight'].includes(e.code) && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        stepNib(e.code === 'BracketRight' ? 1 : -1);
+        return;
+    }
     const turnKey = (preferences.arrowTurns && ['ArrowRight', 'ArrowLeft'].includes(e.key)) || ['PageUp', 'PageDown'].includes(e.key);
     if (!turnKey || e.ctrlKey || e.altKey || e.metaKey) return;
     e.preventDefault();
@@ -446,7 +388,7 @@ document.onkeydown = e => {
     if (next >= 0 && next < state.book.pages) action(() => jump(next))();
 };
 function loadPrefs(saved){
-    try{const p=JSON.parse(saved||'{}');for(const k of ['ink','highlight'])if(p[k])Object.assign(brush[k],p[k]);brush.ink.pressure=brush.ink.pressure!==false;
+    try{const p=JSON.parse(saved||'{}');for(const k of ['ink','highlight','eraser'])if(p[k])Object.assign(brush[k],p[k]);brush.ink.pressure=brush.ink.pressure!==false;
         if(!Array.isArray(brush.ink.presets))brush.ink.presets=[];
         state.free=!!p.free;state.fingerInk=!!p.fingerInk}catch{}
 }
@@ -467,7 +409,7 @@ function saveBrush(){
 }
 window.addEventListener('pagehide',()=>{flushBrushSave().catch(()=>{})});
 function brushPanel(){
-    if(state.mode==='ink'){closeDialog();showInkPalette();return}
+    if(['ink','erase'].includes(state.mode)){closeDialog();showInkPalette();return}
     const epub = isEpubBook();
     const b = dialog(epub ? '文字高亮颜色' : '笔刷设置');
     const k = (state.mode === 'ink' || isShape(state.mode)) ? 'ink' : 'highlight';
@@ -542,7 +484,7 @@ $('#file').onchange=action(async e=>{
 // Export every text note of the open book as a Markdown file.
 $('#export').onclick = () => {
     const b = state.book;
-    const notes = b.marks.filter(m => m.kind !== 'bookmark').sort((x, y) => x.page - y.page);
+    const notes = b.marks.filter(m => m.kind !== 'bookmark' && (!isPaint(m.kind) || m.note?.trim())).sort((x, y) => x.page - y.page);
     const quote = m => (m.text || label(m)).split('\n').map(s => '> ' + s).join('\n');
     const text = ['# ' + b.title, ...notes.map(m => '## 第 ' + (m.page + 1) + ' 页\n\n' + quote(m) + '\n\n' + (m.note || ''))].join('\n\n');
     const u = URL.createObjectURL(new Blob(['\uFEFF' + text], { type: 'text/markdown;charset=utf-8' }));

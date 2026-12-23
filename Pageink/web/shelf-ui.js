@@ -3,9 +3,9 @@ let lastMode='read',shelf=null,format='all',pollTimer,homeEpoch=0,lastShelfKey='
 function noteVisible(mark){
     if(mark.kind==='bookmark')return false;
     if(mark.note?.trim())return preferences.keyboardNotes;
-    if(isShape(mark.kind))return true;
-    if(isTextMark(mark.kind))return preferences.highlightNotes;
-    return preferences[{ink:'inkNotes',marker:'markerNotes',highlight:'highlightNotes'}[mark.kind]];
+    // Handwriting is paint, not a note. Only text typed onto a stroke by an earlier version is still listed.
+    if(isPaint(mark.kind))return false;
+    return isShape(mark.kind)||preferences.highlightNotes;
 }
 function syncTools(){
     $('#tools [data-mode=ink]').hidden=isEpubBook()||!preferences.penEnabled;
@@ -100,7 +100,7 @@ async function refreshHome(epoch=homeEpoch){
     }
 }
 async function library(){
-    resetThumbnails();clearPages();pageCache=null;clearSelection();closeDialog();++state.version;draft=null;state.meta=null;await Promise.all([pendingMarkWrites,positionQueue]);
+    resetThumbnails();clearPages();pageCache=null;clearSelection();closeDialog();++state.version;dropDraft();state.meta=null;await Promise.all([pendingMarkWrites,positionQueue]);
     $('#layout').hidden=true;$('#home').hidden=false;$('#library').hidden=false;
     document.body.dataset.view='shelf';$('#library').setAttribute('aria-current','page');
     document.title='我的书架 · 滋滋笔记大王';const epoch=++homeEpoch;await refreshHome(epoch);

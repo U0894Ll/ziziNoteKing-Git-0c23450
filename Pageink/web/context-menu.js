@@ -113,6 +113,7 @@ function readerActions(target, event) {
         if (state.page !== page) await jump(page);
         recognitionDialog();
     }]);
+    if (pagePaint(page).length) items.push(['清空本页手写', () => clearPaint(page)]);
     items.push(['返回书架', library]);
     return items;
 }

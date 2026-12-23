@@ -49,7 +49,7 @@ async function recoverMarks(edit) {
     for (const surface of mountedPages.values()) renderMarks(surface);
 }
 
-function saveMark(mark, { remove = false, recordUndo = true, inkPreview, group, redoing = false } = {}) {
+function saveMark(mark, { remove = false, recordUndo = true, group, redoing = false } = {}) {
     const book = state.book;
     const edit = { book, mark, remove, recordUndo, group, redoing };
     edit.previous = applyMarkEdit(book.marks, edit);
@@ -57,7 +57,8 @@ function saveMark(mark, { remove = false, recordUndo = true, inkPreview, group, 
     rememberEdit(edit.previous, edit);
     updateStatus();
     const surface = mountedPages.get(mark.page);
-    if (!inkPreview || inkPreview.parentNode !== surface?.ink) renderMarks(surface);
+    if (isPaint(mark.kind)) renderPaint(surface);
+    else renderMarks(surface);
     queuedEdits.push(edit);
 
     const write = pendingMarkWrites.then(async () => {
@@ -75,8 +76,8 @@ function saveMark(mark, { remove = false, recordUndo = true, inkPreview, group, 
     return write;
 }
 
-function addMark(properties, inkPreview) {
-    return saveMark({ id: crypto.randomUUID(), page: state.page, note: '', ...properties }, { inkPreview });
+function addMark(properties) {
+    return saveMark({ id: crypto.randomUUID(), page: state.page, note: '', ...properties });
 }
 
 async function undo() {
@@ -145,7 +146,8 @@ function noteDialog(id) {
     };
     const actions = el('div', 'actions');
     actions.append(button('删除批注', 'quiet', async () => {
-        await saveMark(mark, { remove: true });
+        // Paint only leaves the page under the eraser; here it loses the text once typed onto it.
+        await saveMark(isPaint(mark.kind) ? { ...mark, note: '' } : mark, { remove: !isPaint(mark.kind) });
         closeDialog();
     }), button('保存笔记', 'primary', save));
     input.onkeydown = event => {

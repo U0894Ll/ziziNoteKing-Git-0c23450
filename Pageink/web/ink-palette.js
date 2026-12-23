@@ -1,9 +1,10 @@
 'use strict';
 
-const penButton = $('#tools [data-mode=ink]');
+const penButton = $('#tools [data-mode=ink]'), eraserButton = $('#tools [data-mode=erase]');
 const inkPanel = $('#inkPalette');
 const penWidth = $('#inkWidth'), penNumber = $('#inkWidthNumber');
 const penPressure = $('#inkPressure'), penColor = $('#inkColor');
+const penSteady = $('#inkSteady'), penFloor = $('#inkFloor');
 const presetRow = $('#inkPresets'), presetForm = $('#inkPresetForm');
 const stockPens = [
     {name:'细线笔', color:'#373042', size:1.5, pressure:false},
@@ -11,16 +12,28 @@ const stockPens = [
     {name:'红色批改笔', color:'#af435f', size:3.5, pressure:true}
 ];
 let lastPenTap = -Infinity;
+// The palette serves both paint tools: the pen, and the eraser with its own size and pressure.
+const paletteTool = () => state.mode === 'erase' ? brush.eraser : brush.ink;
+const paletteButton = () => state.mode === 'erase' ? eraserButton : penButton;
 
 function fitInkPalette() {
-    fitToolbarPopover(inkPanel, penButton);
+    fitToolbarPopover(inkPanel, paletteButton());
 }
 
 function refreshPenControls() {
-    const pen = brush.ink;
-    penWidth.value = pen.size;
-    penNumber.value = pen.size;
-    penPressure.checked = pen.pressure;
+    const pen = brush.ink, tool = paletteTool(), erasing = tool === brush.eraser;
+    inkPanel.setAttribute('aria-label', erasing ? '橡皮擦设置' : '手写笔设置');
+    for (const part of inkPanel.querySelectorAll('[data-pen-only]')) part.hidden = erasing;
+    for (const part of inkPanel.querySelectorAll('[data-eraser-only]')) part.hidden = !erasing;
+    penWidth.max = penNumber.max = erasing ? 100 : 24;
+    penWidth.value = tool.size;
+    penNumber.value = tool.size;
+    penPressure.checked = tool.pressure;
+    penSteady.value = pen.steady;
+    penSteady.nextElementSibling.value = pen.steady || '关';
+    penFloor.value = pen.floor;
+    penFloor.disabled = !pen.pressure;
+    penFloor.nextElementSibling.value = pen.floor + '%';
     penColor.value = pen.color;
     for (const b of inkPanel.querySelectorAll('[data-ink-color]'))
         b.setAttribute('aria-pressed', String(b.dataset.inkColor === pen.color));
@@ -29,8 +42,8 @@ function refreshPenControls() {
         b.setAttribute('aria-pressed', String(['size','color','pressure'].every(k=>preset[k] === pen[k])));
     }
 }
-function applyPen(values) {
-    Object.assign(brush.ink, values);
+function applyPen(values, tool = brush.ink) {
+    Object.assign(tool, values);
     refreshPenControls();
     saveBrush();
 }
@@ -68,12 +81,18 @@ for (const [name,color] of [['墨黑','#373042'],['紫色','#554695'],['红色',
     $('#inkSwatches').append(swatch);
 }
 penColor.oninput = () => applyPen({color:penColor.value});
-penPressure.onchange = () => applyPen({pressure:penPressure.checked});
-penWidth.oninput = () => applyPen({size:Number(penWidth.value)});
+penPressure.onchange = () => applyPen({pressure:penPressure.checked}, paletteTool());
+penWidth.oninput = () => applyPen({size:Number(penWidth.value)}, paletteTool());
+penSteady.oninput = () => applyPen({steady:Number(penSteady.value)});
+penFloor.oninput = () => applyPen({floor:Number(penFloor.value)});
+$('#clearPaint').onclick = action(async () => {
+    inkPanel.hidePopover();
+    await clearPaint(state.page);
+});
 penNumber.oninput = () => {
     if (!penNumber.value || !penNumber.validity.valid) return;
     const size = Number(penNumber.value);
-    brush.ink.size = size;
+    paletteTool().size = size;
     penWidth.value = size;
     saveBrush();
 };
@@ -102,28 +121,40 @@ presetForm.onsubmit = event => {
 };
 $('#inkPresetName').oninput = e => e.target.setCustomValidity('');
 
+const nibSizes = [.5, .7, 1, 1.5, 2, 2.5, 3, 3.5, 4, 5, 6, 7, 8, 10, 12, 14, 16, 20, 24, 30, 40, 50, 60, 80, 100];
+function stepNib(direction) {
+    if (!['ink', 'erase'].includes(state.mode)) return;
+    const tool = paletteTool(), most = tool === brush.eraser ? 100 : 24;
+    const size = direction > 0 ? nibSizes.find(n => n > tool.size) : nibSizes.findLast(n => n < tool.size);
+    if (size === undefined || size > most) return;
+    applyPen({size}, tool);
+    say((tool === brush.eraser ? '橡皮擦大小 ' : '笔尖粗细 ') + size);
+}
 function showInkPalette() {
-    if (state.mode !== 'ink' || isEpubBook() || !preferences.penEnabled) return;
+    if (!['ink', 'erase'].includes(state.mode) || isEpubBook() || !preferences.penEnabled && state.mode === 'ink') return;
     presetForm.hidden = true;
     drawPenPresets();
     refreshPenControls();
     inkPanel.showPopover();
-    penButton.setAttribute('aria-expanded','true');
+    paletteButton().setAttribute('aria-expanded','true');
     fitInkPalette();
     penWidth.focus({preventScroll:true});
 }
-function openPenOnRepeat(event) {
-    if (state.mode !== 'ink') {lastPenTap = -Infinity;return false}
+function openPenOnRepeat(event, mode) {
+    if (state.mode !== mode) {lastPenTap = -Infinity;return false}
     const now = performance.now();
     const open = event.detail === 0 || event.detail === 2 || now - lastPenTap <= 480;
     lastPenTap = open ? -Infinity : now;
     if (open) showInkPalette();
     return true;
 }
-inkPanel.addEventListener('toggle', () => penButton.setAttribute('aria-expanded',String(inkPanel.matches(':popover-open'))));
+inkPanel.addEventListener('toggle', () => {
+    for (const b of [penButton, eraserButton])
+        b.setAttribute('aria-expanded',String(b === paletteButton() && inkPanel.matches(':popover-open')));
+});
 inkPanel.addEventListener('keydown', e => {
     e.stopPropagation();
-    if (e.key === 'Escape') {e.preventDefault(); inkPanel.hidePopover();penButton.focus({preventScroll:true})}
+    if (e.key === 'Escape') {e.preventDefault(); inkPanel.hidePopover();paletteButton().focus({preventScroll:true})}
 });
 window.addEventListener('resize',fitInkPalette);
 new ResizeObserver(fitInkPalette).observe(inkPanel);

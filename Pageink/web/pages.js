@@ -43,6 +43,8 @@ function storePosition(){
     return positionQueue;
 }
 function unmount(surface){
+    if(draft?.paint?.surface===surface)dropDraft();
+    releasePaint(surface);
     surface.controller.abort();
     if(surface.imageUrl)URL.revokeObjectURL(surface.imageUrl);
     surface.node.replaceChildren();surface.node.removeAttribute('id');surface.node.classList.remove('drawing');
@@ -106,9 +108,9 @@ function mountPage(node){
     const existing=mountedPages.get(n);
     if(existing)return existing;
     node.replaceChildren($('#pageTemplate').content.cloneNode(true));
-    const [img,text,ink,hit]=node.children;
+    const [img,text,ink,paint,hit]=node.children;
     const fontQuery=isEpubBook()?'&fontSize='+state.book.fontSize:'';
-    const s={node,img,text,ink,hit,page:n,book:state.book.id,fontQuery,cache:pageCache,meta:null,pixels:0,imageSequence:0,controller:new AbortController()};
+    const s={node,img,text,ink,paint,hit,wet:null,painted:null,page:n,book:state.book.id,fontQuery,cache:pageCache,meta:null,pixels:0,imageSequence:0,controller:new AbortController()};
     mountedPages.set(n,s);bindInput(s);
     s.ready=(async()=>{
         const path='/api/page?id='+s.book+'&p='+n+s.fontQuery;
@@ -196,6 +198,7 @@ function scheduleQuality(){
         for(const s of mountedPages.values()){
             if(!s.meta)continue;
             finishTextZoom(s);
+            renderPaint(s);
             const px=desiredPixels(s);
             if(px>s.pixels && px!==s.requestedPixels){
                 s.requestedPixels=px;
@@ -316,7 +319,7 @@ async function jump(index,force=false,altRequest=null){
     }else if(force&&mountedPages.has(page)){
         unmount(mountedPages.get(page));
     }
-    clearSelection();draft=null;heldPointer=null;touches.clear();scrollTarget=page;
+    clearSelection();dropDraft();heldPointer=null;touches.clear();scrollTarget=page;
     const node=slotForPage(page);
     if(rebuild||!force||page!==previousPage){
         const top=viewport.getBoundingClientRect().top;
@@ -373,7 +376,7 @@ function touchZoom(event){
     const pair=fingerPair(inView);
     if(!pinch){
         pinch={distance:Math.max(1,pair.distance),zoom:requestedZoom?.value??state.zoom};
-        if(draft?.type==='touch'){draft=null;renderMarks()}
+        if(draft?.type==='touch')dropDraft();
         touches.clear();clearSelection();
     }else queueZoom(pinch.zoom*pair.distance/pinch.distance,pair.x,pair.y);
 }

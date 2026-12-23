@@ -412,7 +412,7 @@ main {
     pointer-events:none;
 }
 
-.textLayer,.inkLayer,.hitLayer {
+.textLayer,.inkLayer,.paintLayer,.hitLayer {
     position:absolute;
     inset:0;
     width:100%;
@@ -452,7 +452,7 @@ main {
     user-select:none;
 }
 
-.hitLayer,.inkLayer {
+.hitLayer,.inkLayer,.paintLayer {
     pointer-events:none;
 }
 

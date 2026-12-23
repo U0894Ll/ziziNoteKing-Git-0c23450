@@ -3,7 +3,7 @@
 const preferences = {
     layout: 'continuous', penSnap: true, tabletMouse: false, pdfSpread: false, wheelTurns: true, arrowTurns: true, toolDock: 'right',
     penEnabled: true, rememberMode: false, startMode: 'read',
-    keyboardNotes: true, highlightNotes: true, markerNotes: true, inkNotes: true,
+    keyboardNotes: true, highlightNotes: true,
     brightness: 'system', motion: 'system', shelfSize: 'standard', customSeed: '',
     autoOcr: true, autoSai: true, customSiteUrl: '', lockX: false, lockY: false,
     epubNoteAction: 'popup', splitEpubNotes: false, lowPower: 'auto', wheelZoom: false,
@@ -134,7 +134,9 @@ function readingSettingsPane(section, draft, epubReader) {
     paging.append(el('label', '', '阅读布局'), choices, wheel,
         toggleRow('用左右方向键翻页', draft.arrowTurns, on => { draft.arrowTurns = on }), help);
     showLayout(draft.layout);
-    paging.append(el('p', 'muted', '按住空格并拖动可平移书页，松开后返回原工具；按住鼠标滚轮拖动也可以平移。快速甩一下，书页会继续滑行。单按 Alt 翻到下一页。'));
+    paging.append(el('p', 'muted', '按住空格并拖动可平移书页，松开后返回原工具。快速甩一下，书页会继续滑行。' +
+        (state.linux ? '按住鼠标滚轮拖动也可以平移。' : '按一下鼠标滚轮再移动鼠标，书页会自动滚动，再按一下停止。') +
+        '单按 Alt 翻到下一页。'));
     section.append(paging);
     if (!epubReader) section.append(toggleRow('PDF 双页并排阅读', draft.pdfSpread, on => { draft.pdfSpread = on; showLayout(draft.layout) }));
     section.append(toggleRow('数位笔划过文字时自动高亮', draft.penSnap, on => { draft.penSnap=on }));
@@ -172,7 +174,8 @@ function handwritingSettingsPane(section, draft, drawing) {
     ], draft, 'startMode');
     section.append(toggleRow('允许手指书写', drawing.fingerInk, on => { drawing.fingerInk = on }),
         toggleRow('荧光笔始终自由划线', drawing.free, on => { drawing.free = on }),
-        el('p', 'muted', '把数位笔翻过来用橡皮擦那一端，划过的笔迹直接擦掉，不用切换工具；橡皮擦工具也能一笔划掉多处，撤销时一起恢复。Ctrl+Z 撤销，Ctrl+Y 重做。'));
+        el('p', 'muted', '手写就是画在书页上的涂鸦，不会出现在左侧的笔记列表里。橡皮擦擦到哪里，哪里的笔迹就消失；把数位笔翻过来用橡皮擦那一端，不用切换工具。' +
+            '双击「手写」或橡皮擦按钮可以调粗细、压感和手抖修正，按 [ 和 ] 键也能改粗细。Ctrl+Z 撤销，Ctrl+Y 重做。'));
     syncToolsMenu();
 }
 
@@ -250,8 +253,6 @@ function settings(afterSai = false) {
     addToggle(panes.notes, '文字高亮', 'highlightNotes');
     if (!epubReader) {
         handwritingSettingsPane(panes.handwriting, draft, drawing);
-        addToggle(panes.notes, '自由荧光笔', 'markerNotes');
-        addToggle(panes.notes, '手写痕迹', 'inkNotes');
     }
     appearanceControls(panes, draft, theme, value => { theme = value });
     if(desktopWindow){
@@ -281,7 +282,7 @@ function settings(afterSai = false) {
     panes.experiments.append(el('p', 'muted', '开启后，带独立书末注释的 EPUB 会分别显示正文和注释页码，书架进度按正文计算。'));
     addToggle(panes.experiments, '鼠标滚轮放大', 'wheelZoom');
     panes.experiments.append(el('p', 'muted', '开启后，在书页上滚动鼠标滚轮会像 SAI 2 一样，以指针所在位置为中心放大或缩小，不再滚动或翻页。' +
-        '移动书页可以用抓手、按住空格拖动或按住滚轮拖动；按住 Shift 滚动滚轮可左右移动。锁定缩放时滚轮照常滚动。'));
+        '移动书页可以用抓手、按住空格拖动，或' + (state.linux ? '按住滚轮拖动' : '按一下滚轮自动滚动') + '；按住 Shift 滚动滚轮可左右移动。锁定缩放时滚轮照常滚动。'));
     aboutSettingsPane(panes.about);
     const resetSearch = addSettingsSearch(body, panes, choose);
 

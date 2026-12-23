@@ -796,7 +796,7 @@ class Handler(BaseHTTPRequestHandler):
             elif route == "/api/mark":
                 mark = b["mark"]
                 mid = str(uuid.UUID(mark["id"]))
-                if mark["kind"] not in ("highlight","ink","marker","bookmark","rectangle","ellipse","arrow","underline","strikeout"):
+                if mark["kind"] not in ("highlight","ink","marker","wipe","bookmark","rectangle","ellipse","arrow","underline","strikeout"):
                     raise ValueError("批注类型无效。")
                 if row["ext"] == ".epub" and mark["kind"] not in EPUB_MARKS:
                     raise ValueError("EPUB 支持文字高亮、键盘笔记和书签。")

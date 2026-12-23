@@ -39,7 +39,7 @@ function syncModeButtons() {
     shapeButton.classList.toggle('active', isShape(mode));
     shapeButton.querySelector('span').textContent=shapeNames[state.mode] || '图形';
     viewport.classList.toggle('handTool', mode === 'hand');
-    viewport.classList.toggle('inkTool', mode === 'ink');
+    viewport.classList.toggle('inkTool', mode === 'ink' || mode === 'erase');
     for (const button of $$('#tools [data-mode]')) {
         const chosen = button.dataset.mode === mode;
         button.classList.toggle('active', chosen);
@@ -127,11 +127,12 @@ function resetHandInput(keepAlt = false) {
     stopHandGlide();
 }
 
-// The hand drags with the left button; the middle button (wheel press) drags in every tool.
+// The hand drags with the left button. The middle button (wheel press) is left to the browser's own autoscroll;
+// browsers on Linux have none, so there it drags the page, in every tool.
 // Touch pans natively, leaving the two-finger book zoom recognizer in control.
 viewport.addEventListener('pointerdown', event => {
     stopHandGlide();
-    const middle = event.button === 1 && event.pointerType === 'mouse';
+    const middle = state.linux && event.button === 1 && event.pointerType === 'mouse';
     // EPUB note marks sit on the page; the hand still drags from them, and a plain tap opens the note.
     const note = middle ? null : event.target.closest('.epubRef,.pageLink');
     if (!(middle || (handActive() && event.button === 0)) || draft || handDrag ||
@@ -145,8 +146,8 @@ viewport.addEventListener('pointerdown', event => {
     viewport.classList.add('draggingPage');
     syncModeButtons();
 }, true);
-// Stop the browser's own middle-button autoscroll and, on Linux, middle-click paste.
-viewport.addEventListener('mousedown', event => { if (event.button === 1) event.preventDefault() });
+// No middle-click paste on Linux.
+viewport.addEventListener('mousedown', event => { if (state.linux && event.button === 1) event.preventDefault() });
 viewport.addEventListener('pointermove', event => {
     if (event.pointerId !== handDrag?.id) return;
     // Moving more than a nib's wobble turns a tap on a note mark into a drag.
@@ -217,16 +218,24 @@ window.addEventListener('keydown', event => {
     if (event.key === 'Alt' && !event.getModifierState('AltGraph')) {
         if (!event.repeat) altArmed = !spaceHeld && !draft && !handDrag;
         event.preventDefault();
-    } else if (event.code === 'Space' && !event.altKey) {
-        // Tab-focused buttons retain standard keyboard activation.
-        if (!spaceHeld && event.target.closest?.('button:focus-visible')) return;
-        event.preventDefault();
-        if (!spaceHeld) {
-            spaceHeld = true;
-            syncModeButtons();
-        }
     }
 });
+// Space belongs to the hand alone. The browser would also press whatever has the focus with it: closing a
+// dialog gives the focus back to the button that opened it, so Space used to open the settings again, and an
+// open tool panel had its focused button pressed. Enter still presses a focused button. Only boxes being typed
+// in and the controls inside a dialog keep their Space. Caught on the way down, before any panel sees it.
+const typingBox = 'textarea, select, [contenteditable]:not([contenteditable=false]), ' +
+    'input:not([type=checkbox], [type=radio], [type=range], [type=color], [type=file], [type=button])';
+window.addEventListener('keydown', event => {
+    if (event.code !== 'Space' || event.isComposing || $('#dialog').open || event.target.closest?.(typingBox)) return;
+    const reading = state.book && $('#home').hidden;
+    // The bookshelf has no hand: there Space may still scroll the page, but it presses nothing.
+    if (!reading && !event.target.closest?.('button, input, a, summary')) return;
+    event.preventDefault();
+    if (!reading || spaceHeld || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    spaceHeld = true;
+    syncModeButtons();
+}, true);
 window.addEventListener('keyup', event => {
     if (event.code === 'Space' && spaceHeld) {
         event.preventDefault();
