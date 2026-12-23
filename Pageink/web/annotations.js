@@ -110,7 +110,7 @@ async function toggleBookmark(page = state.page) {
     const book = state.book;
     const bookmark = book.marks.find(mark => mark.page === page && mark.kind === 'bookmark');
     if (bookmark) return saveMark(bookmark, { remove: true });
-    const chapter = book.toc.filter(entry => entry[2] <= page + 1).at(-1);
+    const chapter = book.toc[chapterAt(page)];
     return addMark({ kind: 'bookmark', page, text: chapter?.[1] || book.title });
 }
 $('#bookmark').onclick = action(() => toggleBookmark());

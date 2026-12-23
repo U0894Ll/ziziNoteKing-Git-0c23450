@@ -288,11 +288,11 @@ async function clearPaint(page) {
 }
 
 // Use a native cursor so pen hover and fast mouse motion do not wait for a DOM paint.
-let lastNibDiameter = 0;
-function updateNibCursor(pageWidth) {
+let lastNibDiameter = 0, nibCursor = 'crosshair';
+function updateNibCursor() {
     const tool = state.mode === 'erase' ? brush.eraser : brush.ink;
-    const diameter = Math.max(3, Math.round(tool.size * pageWidth / 600));
-    if (!pageWidth || diameter === lastNibDiameter) return;
+    const diameter = Math.max(3, Math.round(tool.size * paperWidth / 600));
+    if (!paperWidth || diameter === lastNibDiameter) return;
     lastNibDiameter = diameter;
     const center = Math.ceil(diameter / 2) + 2, size = 2 * center + 1;
     const circle = 'cx="' + center + '" cy="' + center + '" r="' + diameter / 2 + '"';
@@ -300,6 +300,6 @@ function updateNibCursor(pageWidth) {
         '" fill="none"><circle ' + circle + ' stroke="white" stroke-width="2.4"/><circle ' + circle +
         ' stroke="#252127" stroke-width="1"/></svg>';
     // Browsers refuse cursors above 128 pixels; the crosshair takes over there.
-    const cursor = 'url("data:image/svg+xml,' + encodeURIComponent(drawing) + '") ' + center + ' ' + center + ', crosshair';
-    viewport.style.setProperty('--nib-cursor', cursor);
+    nibCursor = 'url("data:image/svg+xml,' + encodeURIComponent(drawing) + '") ' + center + ' ' + center + ', crosshair';
+    for (const surface of mountedPages.values()) surface.ink.style.setProperty('--nib-cursor', nibCursor);
 }

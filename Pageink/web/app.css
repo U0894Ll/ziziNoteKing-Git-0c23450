@@ -784,12 +784,12 @@ label {
 #viewport {
     position:relative;
     overflow-anchor:none;
-    --paper-width:700px;
 }
 
 .paper {
-    width:var(--paper-width);
     overflow:hidden;
+    transform-origin:0 0;
+    will-change:transform; /* zooming only scales what is drawn already (zoomTo in pages.js) */
     aspect-ratio:var(--page-ratio);
     border-radius:2px;
 }

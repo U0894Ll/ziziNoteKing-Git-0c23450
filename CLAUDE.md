@@ -72,6 +72,11 @@
   `points` 第三个数：有 `widths` 的是笔尖粗细比例，没有的是旧笔迹的压感（`nibShare`）。
   橡皮擦只擦手写；划过的地方没有手写时，才把碰到的高亮和图形整个去掉。
   导出 PDF 时由 `pdf_export.py` 的 `place_paint` 画成一层平面图画（擦掉的部分用蒙版遮住），曲线算法要和 `ink-stroke.js` 的 `paintSpots` 保持一致。
+- 缩放（滚轮、Ctrl+滚轮、双指、按钮都走 `pages.js`）：缩放当中 `zoomTo` 只用 `transform` 放大已经画好的页，停 160 毫秒后 `settleZoom` 才真正重排、重画。
+  缩放当中不要读写版面尺寸，也不要让每一步都重排，否则又会卡。要用到真实版面的操作（按下、翻页、滚动、改窗口大小）先调用 `settleZoom()`。
+  `zoomTo` 算出的位置必须和重排后的一致（含滚动条占的宽度），不然停下时画面会跳。改了 `#viewport` 的内边距、页间距 `flowGap` / `spreadGap` 之后要重新核对。
+  页宽直接写在元素上，不要改回 CSS 变量：变量会传给页上几千个透明文字，每一步都要全部重算。透明文字只在 `buildText` 里按 1000 像素宽排一次，之后整层缩放（`fitText`）。
+- 当前章节用 `app.js` 的 `chapterAt` 求，它按起始页找最近的一章。有的书目录不按页码排，不能取「目录里最后一个页码不超过当前页的条目」。
 - 撤销与重做：`saveMark` 传同一个 `group` 的修改（如「清空本页手写」）会作为一步撤销；`state.future` 是重做栈，任何新的批注修改都会清空它。
 - 打包只收 `Pageink/*.py`、`Pageink/web/*` 和指定文件。新增子文件夹或其他类型的文件，要同步修改 `tools/build_deb.py` 和 `packaging/build_windows.py`。
 - Linux 与 Windows 两条路径都要顾及，Windows 专有调用（`ctypes.windll`、`.exe`）要放在 `os.name == "nt"` 分支里。

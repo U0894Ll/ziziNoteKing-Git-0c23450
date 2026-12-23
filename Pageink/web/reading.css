@@ -481,13 +481,13 @@ dialog #clockNotice {
 
 .pageFlow {
     position:relative;
-    width:var(--paper-width);
     margin:0 auto;
 }
 
 #viewport.continuous .pageFlow>.paper {
     position:absolute;
     left:0;
+    width:100%;
     margin:0;
 }
 

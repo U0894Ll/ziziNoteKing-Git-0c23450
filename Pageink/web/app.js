@@ -50,21 +50,16 @@ function glyphWidth(text) {
     return width;
 }
 
+// Laying out thousands of glyphs is slow, so they are placed once, on a sheet this many pixels wide.
+// Every zoom only scales the sheet to the page.
+const textSheet = 1000;
 function fitText(surface) {
-    if (!surface?.meta) return;
-    const width = surface.node.clientWidth, height = surface.node.clientHeight;
-    if (!width || !height || (surface.textFit?.width === width && surface.textFit.height === height)) return;
-    for (const char of surface.text.children) {
-        const size = Number(char.dataset.h) * height;
-        char.style.fontSize = size + 'px';
-        const natural = glyphWidth(char.textContent) * size;
-        if (natural) char.style.transform = 'scaleX(' + Number(char.dataset.w) * width / natural + ')';
-    }
-    surface.textFit = { width, height };
+    if (surface?.meta) surface.text.style.transform = 'scale(' + surface.node.clientWidth / textSheet + ')';
 }
 
 function buildText(surface) {
     const fragment = document.createDocumentFragment();
+    const sheetHeight = textSheet * surface.meta.height / surface.meta.width;
     for (const [lineIndex, line] of surface.meta.lines.entries()) {
         let followsRef = false;
         for (const [column, glyph] of line.entries()) {
@@ -78,14 +73,15 @@ function buildText(surface) {
             }
             const span = el('span', '', char);
             if (followsRef) { span.dataset.afterRef = ''; followsRef = false; }
-            Object.assign(span.dataset, { line: lineIndex, col: column, w: right - x, h: bottom - y });
-            span.style.left = x * 100 + '%';
-            span.style.top = y * 100 + '%';
+            Object.assign(span.dataset, { line: lineIndex, col: column });
+            const size = (bottom - y) * sheetHeight, natural = glyphWidth(char) * size;
+            Object.assign(span.style, { left: x * 100 + '%', top: y * 100 + '%', fontSize: size + 'px' });
+            if (natural) span.style.transform = 'scaleX(' + (right - x) * textSheet / natural + ')';
             fragment.append(span);
         }
     }
+    Object.assign(surface.text.style, { width: textSheet + 'px', height: sheetHeight + 'px' });
     surface.text.replaceChildren(fragment);
-    surface.textFit = null;
 }
 function getBrush(){return brush[(state.mode==='ink'||isShape(state.mode))?'ink':'highlight']}
 function setMode(mode){
@@ -94,7 +90,7 @@ function setMode(mode){
     clearSelection();dropDraft();state.mode=mode;
     if(!handActive())endHandDrag();
     syncModeButtons();
-    updateNibCursor(parseFloat(viewport.style.getPropertyValue('--paper-width')));
+    updateNibCursor();
     $('.swatch').style.background=getBrush().color;
     for(const surface of mountedPages.values())if(surface.meta)paintMode(surface);
 
@@ -107,9 +103,22 @@ $$('[data-mode]').forEach(b=>b.onclick=action(event=>{
 function displayedBodyPages(book){
     return (preferences.splitEpubNotes && book.bodyPages) || book.pages;
 }
+// The contents entry a page belongs to: the one that starts nearest before it. Some books list chapters out
+// of page order, so the place in the list says nothing. When several entries start on that page, the one
+// clicked last counts, or else the last of the first ones standing together.
+let clickedChapter=null;
+function chapterAt(page,toc=state.book.toc){
+    let found=-1;
+    toc.forEach(([,,start],i)=>{
+        if(start>page+1)return;
+        if(found<0||start>toc[found][2]||(start===toc[found][2]&&i===found+1))found=i;
+    });
+    const clicked=toc.indexOf(clickedChapter);
+    return clicked>=0&&toc[clicked][2]===toc[found]?.[2]?clicked:found;
+}
 function updateStatus(){
     const book=state.book;if(!book)return;
-    activeChapter=-1;book.toc.forEach((c,i)=>{if(c[2]<=state.page+1)activeChapter=i});
+    activeChapter=chapterAt(state.page);
     $('#chapterName').textContent=activeChapter>=0?book.toc[activeChapter][1]:book.title;
     const body = displayedBodyPages(book);
     const inNotes = state.page >= body;
@@ -139,8 +148,13 @@ let displayedToc = null, highlightedChapter = null;
 function renderContents(holder, toc) {
     if (displayedToc !== toc) {
         const rows = document.createDocumentFragment();
-        for (const [level, title, page] of toc) {
-            const row = listRow(title, page, () => jump(page - 1));
+        for (const entry of toc) {
+            const [level, title, page] = entry;
+            const row = listRow(title, page, async () => {
+                clickedChapter = entry;
+                await jump(page - 1);
+                updateStatus();
+            });
             row.style.paddingLeft = (12 + Math.min(3, level - 1) * 12) + 'px';
             rows.append(row);
         }
@@ -403,7 +417,7 @@ function flushBrushSave(){
 }
 function saveBrush(){
     $('.swatch').style.background=getBrush().color;
-    updateNibCursor(parseFloat(viewport.style.getPropertyValue('--paper-width')));
+    updateNibCursor();
     clearTimeout(prefTimer);
     prefTimer=setTimeout(action(flushBrushSave),100);
 }

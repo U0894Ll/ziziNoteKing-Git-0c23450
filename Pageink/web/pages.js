@@ -32,7 +32,8 @@ async function pageBlob(surface, url, cacheable) {
 const flowGap=18;
 let pageFlow=null;
 let slots=[],layoutKey='',activeSurface=null,scrollFrame=0,heldPointer=null;
-let sizeFrame=0,qualityTimer=0,scrollTarget=null;
+let sizeFrame=0,qualityTimer=0,scrollTarget=null,paperWidth=0;
+const spreadGap=12; // the gap of #viewport.spread in reading.css
 let zoomFrame=0,requestedZoom=null,pinch=null;
 let positionQueue=Promise.resolve(),lastPosition='';
 function storePosition(){
@@ -57,6 +58,7 @@ function clearPages(keepAlt=false){
     inkPanel.hidePopover();
     resetHandInput(keepAlt);
     resetZoomGesture();
+    clearTimeout(settleTimer);zoomView=null;
     cancelAnimationFrame(scrollFrame);cancelAnimationFrame(sizeFrame);clearTimeout(qualityTimer);
     scrollFrame=0;scrollTarget=null;heldPointer=null;
     for(const s of mountedPages.values())unmount(s);
@@ -112,6 +114,7 @@ function mountPage(node){
     const fontQuery=isEpubBook()?'&fontSize='+state.book.fontSize:'';
     const s={node,img,text,ink,paint,hit,wet:null,painted:null,page:n,book:state.book.id,fontQuery,cache:pageCache,meta:null,pixels:0,imageSequence:0,controller:new AbortController()};
     mountedPages.set(n,s);bindInput(s);
+    ink.style.setProperty('--nib-cursor',nibCursor);
     s.ready=(async()=>{
         const path='/api/page?id='+s.book+'&p='+n+s.fontQuery;
         let meta;
@@ -157,58 +160,57 @@ function buildPageLinks(surface){
         surface.node.append(anchor);
     }
 }
-function updateSize(preview=false){
-    if(!pageFlow&&!slots.length)return;
+// The width of a page at 100%.
+function fitWidth(){
     const css=getComputedStyle(viewport);
     const available=viewport.clientWidth-parseFloat(css.paddingLeft)-parseFloat(css.paddingRight);
     let base=Math.min(750,Math.max(100,available));
-    if(inSpread())base=Math.min(base,Math.max(40,(available-12)/2));
+    if(inSpread())base=Math.min(base,Math.max(40,(available-spreadGap)/2));
     if(!pageFlow && (inSpread() || (preferences.layout==='single'&&preferences.wheelTurns))){
         const box=slots[0];
         const bottom=document.documentElement.dataset.toolDock==='float'?78:parseFloat(css.paddingBottom);
         const availableHeight=Math.max(110,viewport.clientHeight-parseFloat(css.paddingTop)-bottom);
         base=Math.min(base,availableHeight*Math.min(...(inSpread()?slots:[box]).map(node=>Number(node.dataset.ratio))));
     }
-    const width=Math.round(base*state.zoom);
-    viewport.style.setProperty('--paper-width',width+'px');
-    updateNibCursor(width);
-    if(pageFlow&&pageFlow.width!==width){
+    return base;
+}
+function updateSize(){
+    if(!pageFlow&&!slots.length)return;
+    const width=paperWidth=Math.round(fitWidth()*state.zoom);
+    // Set on the elements themselves: a CSS variable would make the browser restyle every glyph.
+    if(!pageFlow)for(const node of slots)node.style.width=width+'px';
+    else if(pageFlow.width!==width){
         pageFlow.width=width;
+        pageFlow.node.style.width=width+'px';
         pageFlow.node.style.height=flowTop(pageFlow.sizes.length)-flowGap+'px';
         for(const s of mountedPages.values())s.node.style.top=flowTop(s.page)+'px';
     }
+    updateNibCursor();
     $('#zoom').textContent=Math.round(state.zoom*100)+'%';
-    for(const s of mountedPages.values()){
-        if(!s.meta)continue;
-        if(preview && s.textFit){
-            const size=s.textFit;
-            s.text.style.width=size.width+'px';
-            s.text.style.height=size.height+'px';
-            s.text.style.transform='scale('+s.node.clientWidth/size.width+','+s.node.clientHeight/size.height+')';
-        }else finishTextZoom(s);
-    }
+    for(const s of mountedPages.values())fitText(s);
 }
-function finishTextZoom(surface){
-    surface.text.style.width=surface.text.style.height=surface.text.style.transform='';
-    fitText(surface);
-}
-function scheduleQuality(){
+// Redraw handwriting and fetch page images for the current size, one page at a time, the one being read first.
+function scheduleQuality(wait=170){
     clearTimeout(qualityTimer);
-    qualityTimer=setTimeout(()=>{
-        for(const s of mountedPages.values()){
-            if(!s.meta)continue;
-            finishTextZoom(s);
-            renderPaint(s);
-            const px=desiredPixels(s);
-            if(px>s.pixels && px!==s.requestedPixels){
-                s.requestedPixels=px;
-                loadImage(s,s.meta,px).catch(e=>{if(!s.controller.signal.aborted)say(e.message)})
-                    .finally(()=>{if(s.requestedPixels===px)s.requestedPixels=0});
-            }
+    const waiting=()=>[...mountedPages.values()].filter(s=>s.meta).sort((a,b)=>Math.abs(a.page-state.page)-Math.abs(b.page-state.page));
+    const done=new Set();
+    const next=()=>{
+        const s=zoomView?null:waiting().find(s=>!done.has(s));
+        if(!s)return;
+        done.add(s);
+        renderPaint(s);
+        const px=desiredPixels(s);
+        if(px>s.pixels && px!==s.requestedPixels){
+            s.requestedPixels=px;
+            loadImage(s,s.meta,px).catch(e=>{if(!s.controller.signal.aborted)say(e.message)})
+                .finally(()=>{if(s.requestedPixels===px)s.requestedPixels=0});
         }
-    },170);
+        qualityTimer=setTimeout(next);
+    };
+    qualityTimer=setTimeout(next,wait);
 }
 function resizePaper(){
+    settleZoom();
     if(pageFlow?.width){
         const oldWidth=pageFlow.width;
         const topOffset=()=>viewport.getBoundingClientRect().top-pageFlow.node.getBoundingClientRect().top;
@@ -230,12 +232,12 @@ function createFlow(sizes){
     for(let i=0;i<sizes.length;i++)heights[i+1]=heights[i]+sizes[i][1]/sizes[i][0];
     return {node:el('div','pageFlow'),sizes,heights,width:0};
 }
-function flowTop(page){return pageFlow.heights[page]*pageFlow.width+page*flowGap}
-function flowIndexAt(offset){
+function flowTop(page,width=pageFlow.width){return pageFlow.heights[page]*width+page*flowGap}
+function flowIndexAt(offset,width=pageFlow.width){
     let lo=0,hi=pageFlow.sizes.length-1;
     while(lo<hi){
         const mid=Math.floor((lo+hi)/2);
-        if(flowTop(mid+1)-flowGap<offset)lo=mid+1;
+        if(flowTop(mid+1,width)-flowGap<offset)lo=mid+1;
         else hi=mid;
     }
     return lo;
@@ -252,7 +254,7 @@ function slotForPage(page){
 }
 function visibleWindow(){
     scrollFrame=0;
-    if(!$('#home').hidden)return;
+    if(!$('#home').hidden||zoomView)return;
     if(!pageFlow){for(const node of slots)mountPage(node);return}
     const r=viewport.getBoundingClientRect();
     const top=r.top-pageFlow.node.getBoundingClientRect().top;
@@ -269,7 +271,12 @@ function visibleWindow(){
     for(const s of mountedPages.values())if(!keep.has(s.page))unmount(s);
 }
 function scheduleWindow(){if(!scrollFrame)scrollFrame=requestAnimationFrame(visibleWindow)}
-viewport.addEventListener('scroll',scheduleWindow,{passive:true});
+viewport.addEventListener('scroll',()=>{
+    if(zoomView&&(viewport.scrollLeft!==zoomView.scroll[0]||viewport.scrollTop!==zoomView.scroll[1]))settleZoom();
+    scheduleWindow();
+},{passive:true});
+// Pressing anything on the page needs the real layout.
+window.addEventListener('pointerdown',()=>settleZoom(),true);
 viewport.addEventListener('pointerdown',e=>{
     if(activeTextPen && activeTextPen.id!==e.pointerId){e.preventDefault();e.stopPropagation();return}
     if(handActive()||draft)return;
@@ -295,6 +302,7 @@ async function jump(index,force=false,altRequest=null){
     const token=++state.version;
     await pendingMarkWrites;
     if(token!==state.version||book!==state.book||(altRequest&&altRequest!==altTarget))return;
+    settleZoom();
     const page=Math.max(0,Math.min(book.pages-1,Math.trunc(index)||0));
     const spread=inSpread();
     const first=spread?page-page%2:page;
@@ -335,22 +343,83 @@ function resetZoomGesture(){
     cancelAnimationFrame(zoomFrame);
     zoomFrame=0;requestedZoom=null;pinch=null;
 }
-function changeZoom(value,clientX,clientY){
+// While zooming, the pages already drawn are only scaled on the graphics card, exactly to where the new layout
+// will put them. Laying out and drawing the pages again takes many times longer than a step of the wheel,
+// so that waits until the zooming pauses (settleZoom).
+let zoomView=null,settleTimer=0;
+// Where a page lies among the pages, and how large they are together, at a paper width.
+function pageOffset(page,width){
+    return pageFlow?[0,flowTop(page,width)]:[(page-Number(slots[0].dataset.page))*(width+spreadGap),0];
+}
+function pagesSize(width){
+    if(pageFlow)return [width,flowTop(pageFlow.sizes.length,width)-flowGap];
+    return [slots.length*(width+spreadGap)-spreadGap,width/Math.min(...slots.map(node=>Number(node.dataset.ratio)))];
+}
+function openZoomView(){
+    const css=getComputedStyle(viewport),area=viewport.getBoundingClientRect();
+    const nodes=(pageFlow?[...mountedPages.values()].map(s=>s.node):slots).map(node=>({node,page:Number(node.dataset.page),box:node.getBoundingClientRect()}));
+    const first=(pageFlow?.node||slots[0]).getBoundingClientRect(),[wide]=pagesSize(paperWidth);
+    const padX=[parseFloat(css.paddingLeft),parseFloat(css.paddingRight)],padY=[parseFloat(css.paddingTop),parseFloat(css.paddingBottom)];
+    const free=viewport.clientWidth-padX[0]-padX[1]-wide;
+    return {nodes,area,base:fitWidth(),start:paperWidth,width:paperWidth,left:first.left,top:first.top,
+        scroll:[viewport.scrollLeft,viewport.scrollTop],
+        // The corner of the pages when nothing is scrolled, the room for them, and the padding around them.
+        corner:[free>=0?first.left-free/2:first.left+viewport.scrollLeft,first.top+viewport.scrollTop],
+        room:[viewport.clientWidth,viewport.offsetHeight],bar:(viewport.offsetWidth-viewport.clientWidth)/2,padX,padY};
+}
+function zoomTo(value,clientX,clientY){
     if(preferences.lockZoom || (!pageFlow&&!slots.length))return;
     const next=Math.max(.5,Math.min(3,value));
     if(next===state.zoom)return;
-    const v=viewport.getBoundingClientRect();
-    const x=Math.max(v.left,Math.min(v.right,clientX??(v.left+v.width*.5)));
-    const y=Math.max(v.top,Math.min(v.bottom,clientY??(v.top+v.height*.45)));
-    const node=pageFlow?mountPage(slotForPage(flowIndexAt(y-pageFlow.node.getBoundingClientRect().top))).node:
-        slots.find(s=>x<=s.getBoundingClientRect().right)||slots.at(-1);
-    const before=node.getBoundingClientRect();
-    const fx=(x-before.left)/before.width,fy=(y-before.top)/before.height;
-    state.zoom=next;updateSize(true);
-    const after=node.getBoundingClientRect();
-    viewport.scrollLeft+=after.left+after.width*fx-x;
-    viewport.scrollTop+=after.top+after.height*fy-y;
-    scheduleWindow();scheduleQuality();
+    const view=zoomView??=openZoomView(),{area,corner,room,bar,padX,padY}=view;
+    const x=Math.max(area.left,Math.min(area.right,clientX??(area.left+area.width*.5)));
+    const y=Math.max(area.top,Math.min(area.bottom,clientY??(area.top+area.height*.45)));
+    const from=view.width,width=Math.round(view.base*next);
+    // The spot under the pointer stays there: find it on its page, in paper widths, and put it back.
+    const page=pageFlow?flowIndexAt(y-view.top,from):
+        Number(slots[x>view.left+from+spreadGap/2&&slots.length>1?1:0].dataset.page);
+    const [ox,oy]=pageOffset(page,from),[nx,ny]=pageOffset(page,width);
+    const left=x-nx-(x-view.left-ox)/from*width,top=y-ny-(y-view.top-oy)/from*width;
+    // Scrolling ends at the edges, and pages narrower than the window sit in its middle. Wider ones bring up
+    // a scrollbar below; to the right the browser stops short by the space kept free beside it (scrollbar-gutter).
+    const [wide,tall]=pagesSize(width),free=room[0]-padX[0]-padX[1]-wide;
+    const scrolled=(wanted,most)=>Math.max(0,Math.min(Math.max(0,most),wanted));
+    view.left=free>=0?corner[0]+free/2:corner[0]-scrolled(corner[0]-left,-free-bar);
+    view.top=corner[1]-scrolled(corner[1]-top,tall+padY[0]+padY[1]-room[1]+(free<0?bar:0));
+    view.width=width;
+    for(const {node,page,box} of view.nodes){
+        const [px,py]=pageOffset(page,width);
+        node.style.transform='translate('+(view.left+px-box.left)+'px,'+(view.top+py-box.top)+'px) scale('+width/view.start+')';
+    }
+    state.zoom=next;
+    $('#zoom').textContent=Math.round(next*100)+'%';
+    clearTimeout(settleTimer);
+    // Zoomed out past the pages already drawn: bring in their neighbours before bare background shows.
+    if(pageFlow&&runsShort(view)){settleZoom();visibleWindow()}
+    else settleTimer=setTimeout(settleZoom,160);
+}
+function runsShort({nodes,width,top,area}){
+    const pages=nodes.map(({page})=>page),first=Math.min(...pages),last=Math.max(...pages);
+    return first>0&&top+flowTop(first,width)>area.top||
+        last<pageFlow.sizes.length-1&&top+flowTop(last+1,width)-flowGap<area.bottom;
+}
+// Give the pages their real size, in the same place on screen.
+function settleZoom(){
+    const view=zoomView;
+    if(!view)return;
+    zoomView=null;
+    clearTimeout(settleTimer);
+    // Something else may have scrolled in the meantime.
+    const moved=[viewport.scrollLeft-view.scroll[0],viewport.scrollTop-view.scroll[1]];
+    for(const {node} of view.nodes)node.style.transform='';
+    updateSize();
+    viewport.scrollLeft=view.corner[0]-view.left+moved[0];
+    viewport.scrollTop=view.corner[1]-view.top+moved[1];
+    scheduleWindow();scheduleQuality(30);
+}
+function changeZoom(value,clientX,clientY){
+    zoomTo(value,clientX,clientY);
+    settleZoom();
 }
 function queueZoom(value,x,y){
     if(preferences.lockZoom)return;
@@ -359,7 +428,7 @@ function queueZoom(value,x,y){
     zoomFrame=requestAnimationFrame(()=>{
         const target=requestedZoom;
         zoomFrame=0;requestedZoom=null;
-        if(target)changeZoom(target.value,target.x,target.y);
+        if(target)zoomTo(target.value,target.x,target.y);
     });
 }
 function fingerPair(touches){
