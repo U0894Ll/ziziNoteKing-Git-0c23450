@@ -7,6 +7,7 @@ const preferences = {
     brightness: 'system', motion: 'system', shelfSize: 'standard', customSeed: '',
     autoOcr: true, autoSai: true, customSiteUrl: '', lockX: false, lockY: false,
     epubNoteAction: 'popup', splitEpubNotes: false, lowPower: 'auto', wheelZoom: false,
+    look: 0, // the version of the look whose colour has been set up (start in shelf-ui.js)
     lockZoom: null // A locked zoom stores the scale to restore on the next launch.
 };
 
@@ -44,6 +45,7 @@ function settingsNavigation(body, epubReader) {
     const nav = el('nav', 'prefNav');
     const content = el('div', 'prefPanes');
     nav.setAttribute('aria-label', '设置分类');
+    followMark(nav, '.chosen');
     grid.append(nav, content);
     body.append(grid);
 
@@ -224,6 +226,7 @@ function aboutSettingsPane(section) {
 
 function settings(afterSai = false) {
     const body = dialog('设置');
+    $('#dialog').addEventListener('close', () => applyAppearance(), { once: true });
     const epubReader = $('#home').hidden && isEpubBook();
     const { panes, choose } = settingsNavigation(body, epubReader);
     const draft = { ...preferences };

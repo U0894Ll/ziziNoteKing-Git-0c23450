@@ -29,7 +29,11 @@ internal sealed class ReaderWindow : Form {
         StartPosition = FormStartPosition.CenterScreen;
         Size = new Size(1140, 800);
         MinimumSize = new Size(370, 300);
-        BackColor = Color.FromArgb(45, 43, 50);
+        // The colour of the page's own background, light or dark; the page sends the exact one once it runs.
+        var lightApps = Microsoft.Win32.Registry.GetValue(
+            @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", 1);
+        BackColor = lightApps is int && (int)lightApps == 0 ? Color.FromArgb(30, 29, 26) : Color.FromArgb(250, 248, 243);
+        view.DefaultBackgroundColor = BackColor; // no white flash before the page is drawn
         Padding = new Padding(4);
         view.Dock = DockStyle.Fill;
         Controls.Add(view);
@@ -76,6 +80,10 @@ internal sealed class ReaderWindow : Form {
                 if (!Local(e.Source)) return;
                 string command;
                 try { command = e.TryGetWebMessageAsString(); } catch (ArgumentException) { return; }
+                if (System.Text.RegularExpressions.Regex.IsMatch(command, "^surface:#[0-9a-f]{6}$")) {
+                    BackColor = view.DefaultBackgroundColor = ColorTranslator.FromHtml(command.Substring(8));
+                    return;
+                }
                 switch (command) {
                     case "window-ready": PublishState(); break;
                     case "note-handwriting":

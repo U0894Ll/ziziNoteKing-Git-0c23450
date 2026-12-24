@@ -31,10 +31,10 @@
     padding:14px 16px;
     overflow:visible;
     border:1px solid var(--line);
-    border-radius:17px;
+    border-radius:14px;
     color:var(--ink);
     background:var(--surface);
-    box-shadow:0 6px 24px #15122038;
+    box-shadow:0 10px 34px #2b22162e;
     user-select:text;
 }
 

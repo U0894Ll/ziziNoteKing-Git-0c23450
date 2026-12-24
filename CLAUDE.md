@@ -56,6 +56,12 @@
 - EPUB 分页结果按「书 + 字号」存在 `epub_pagination` 表里。改了 `epub_layout.layout()` 的排版参数，必须同时改 `epub_layout.SIGNATURE`，旧的分页才会作废。
 - EPUB/MOBI 的中文粗体和「黑体」靠 `chinese_fonts.py`（导入 `document_engine` 时自动挂到 MuPDF 的字体查找上）。MuPDF 自带的中文字体没有粗体，而且它按「衬线 / 无衬线」而不是按粗细找备用字体，所以粗体的英文字体被标成无衬线，让其中的中文落到放粗体中文的那一格。
   英文字形和字宽一律用 MuPDF 原来的，分页和已存的高亮位置才不会动。改这里之后，要拿真实的书比较改前改后的分页和字词位置。只认明确叫「黑体」的字体名，汉仪旗黑这类有的书拿来排正文，不能算。
+- 外观（1.2.14 起）是「纸、墨、陶」：底色是固定的暖纸色，主题只换强调色。`material.js` 的 `applyAppearance` 算出各级颜色并保证对比度，写到 `<html>` 上；
+  `material.css` 管样子，`motion.css` 和 `motion.js` 管动画。`app.css` 开头那份颜色只是脚本运行前的默认值，改底色时两处都要改，`sites/ReaderWindow.cs` 里启动时的底色也要跟着改。
+  大标题用 `--serif`，正文和按钮用雅黑。桌面窗口的边框颜色由页面用 `surface:#rrggbb` 消息告诉外壳。
+- 动画：只在 `<html data-motion=on>` 时运行（设置里关掉、系统要求减少动画、低配模式时是 `off`）。只动 `translate`、`scale`、`opacity` 这类不用重排的属性。
+  书页 `.paper` 的 `transform` 留给缩放，动画不要用它。书页滑入时位置是偏的，要量书页位置用 `restingRect`，不要直接用 `getBoundingClientRect`；按下、缩放前由 `pagesHere()` 立刻到位。
+  弹窗和小窗关闭时还会显示约 0.15 秒，判断是否打开要看 `open` / `:popover-open`，不能看是否可见。摆放小窗用 `offsetWidth`，它不受放大动画影响。
 - 「低配设备模式」：前端用 `lowPower()` 判断（设置里可选自动 / 开启 / 关闭），新增耗性能的功能时考虑在这个模式下减量。
 - 文件管理器「打开方式」：`launcher.cs` 把文件路径传给 `start.pyw`，`file_open.py` 负责导入、交给已打开的窗口（`instance.json` + `/api/remote-open`），页面用 `/api/wait-open` 长轮询接收。
 - 新增前端文件：要同时加进 `reader.py` 的 `STATIC` 白名单和 `web/index.html`，否则会 404。

@@ -62,9 +62,9 @@ EPUB_MARKS = {"highlight", "bookmark"}
 STATIC = {
     "index.html": "text/html; charset=utf-8",
     "icon.png": "image/png",
-    **dict.fromkeys(("app.css", "shelf.css", "custom.css", "material.css", "reading.css", "ink-palette.css", "tools-menu.css", "epub-notes.css"), "text/css"),
+    **dict.fromkeys(("app.css", "shelf.css", "custom.css", "material.css", "motion.css", "reading.css", "ink-palette.css", "tools-menu.css", "epub-notes.css"), "text/css"),
     **dict.fromkeys((
-        "icons.js", "pdf-tools.js", "app.js", "annotations.js", "pages.js", "hand.js", "material.js", "shelf-custom.js", "recognition.js",
+        "icons.js", "pdf-tools.js", "app.js", "annotations.js", "pages.js", "hand.js", "motion.js", "material.js", "shelf-custom.js", "recognition.js",
         "reading.js", "window.js", "settings.js", "shelf-ui.js", "selection.js", "pen-highlight.js", "settings-search.js", "context-menu.js", "ink-palette.js", "ink-stroke.js", "tools-menu.js", "epub-notes.js", "search.js",
     ), "text/javascript"),
 }

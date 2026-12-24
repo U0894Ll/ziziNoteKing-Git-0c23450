@@ -48,6 +48,7 @@ function readingClockDialog(){
     for(const [kind,name] of Object.entries(clockNames)){
         const tab=button(name,'segment',()=>{clockTab=kind;paintClock()});tab.dataset.clockTab=kind;tabs.append(tab);
     }
+    followMark(tabs,'.chosen');
     body.append(tabs,pane);drawnClock='';paintClock();refreshClock();
 }
 async function clockCommand(body){

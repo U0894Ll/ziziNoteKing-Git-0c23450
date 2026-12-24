@@ -38,15 +38,10 @@
     margin:0 auto;
 }
 
-.homeActions,.groupPalette,.ocrRow {
+.groupPalette,.ocrRow {
     display:flex;
     align-items:center;
     gap:8px;
-}
-
-.homeActions {
-    flex-wrap:wrap;
-    justify-content:flex-end;
 }
 
 .collectionBar {
@@ -249,9 +244,6 @@
 @media(max-width:640px) {
     .bookSearch {
         max-width:100%;
-    }
-    .homeActions .folderBtn {
-        font-size:12px;
     }
     .collectionBar #customGroups {
         min-width:70px;

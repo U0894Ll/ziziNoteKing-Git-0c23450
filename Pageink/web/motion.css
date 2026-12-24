@@ -1,0 +1,304 @@
+/* Movement. Everything here runs only while <html data-motion=on> (material.js: the 过渡动画开关 setting, the system's
+   reduced-motion wish, low-power mode). Only transform, translate, scale, opacity and clip-path move, so the
+   graphics card does the work and writing is never held up. The parts that need measuring are in motion.js. */
+:root {
+    --ease:cubic-bezier(.22,1,.36,1);
+    --spring:linear(0,.0065,.0258,.0577,.1014 6.3%,.2323,.3839 14.6%,.6637 21.9%,.7899 26.1%,.8896 30.3%,.9639,1.0140 38.7%,1.0374,1.0496 45%,1.0537 48.1%,1.0498 52.3%,1.0156 65.9%,1.0021 74.3%,.9969 83.7%,1);
+}
+
+/* ---- pressing and hovering ---- */
+html[data-motion=on] button {
+    transition:background-color .16s ease,color .16s ease,border-color .16s ease,opacity .16s ease,scale .3s var(--spring);
+}
+
+html[data-motion=on] button:active:enabled:not(.bookTile,.hit,.pageLink,.epubRef,.row,.homeSetting,.sidefooter,.captionButton) {
+    scale:.95;
+    transition-duration:.16s,.16s,.16s,.16s,.08s;
+}
+
+html[data-motion=on] :is(.bookSearch,.settingsSearch,.field) {
+    transition:background-color .16s ease,border-color .16s ease;
+}
+
+html[data-motion=on] .switchRow input {
+    transition:background-color .2s ease;
+}
+
+html[data-motion=on] .switchRow input::before {
+    transition:translate .36s var(--spring),width .16s ease;
+}
+
+html[data-motion=on] .switchRow input:active::before {
+    width:21px;
+}
+
+html[data-motion=on] .switchRow input:checked:active::before {
+    translate:13px 0;
+}
+
+html[data-motion=on] #progress::-webkit-slider-thumb {
+    transition:scale .28s var(--spring);
+}
+
+html[data-motion=on] #progress:hover::-webkit-slider-thumb {
+    scale:1.2;
+}
+
+html[data-motion=on] #progress:active::-webkit-slider-thumb {
+    scale:1.45;
+}
+
+/* A book is pulled a little out of the shelf. */
+html[data-motion=on] .bookJacket img {
+    transition:translate .42s var(--spring),rotate .42s var(--spring);
+}
+
+.bookTile:is(:hover,:focus-visible) .bookJacket img {
+    translate:0 -9px;
+    rotate:-1.2deg;
+}
+
+html[data-motion=on] .bookTile:active .bookJacket img {
+    translate:0 -4px;
+    transition-duration:.1s;
+}
+
+html[data-motion=on] .bookGroupButton {
+    transition:opacity .16s ease,scale .3s var(--spring);
+}
+
+html[data-motion=on] .featureArt img {
+    transition:translate .42s var(--spring),rotate .42s var(--spring);
+}
+
+#featureCover:hover img {
+    translate:0 -6px;
+    rotate:-1.2deg;
+}
+
+html[data-motion=on] #resume svg {
+    transition:translate .34s var(--spring);
+}
+
+#resume:hover svg {
+    translate:4px 0;
+}
+
+/* ---- the marker that slides to the chosen item ---- */
+html[data-motion=on] .slideMark.placed {
+    transition:translate .4s var(--spring),width .4s var(--spring),height .4s var(--spring),background-color .16s ease;
+}
+
+/* ---- dialogs, menus and palettes come from where they belong and leave quicker than they came ---- */
+html[data-motion=on] dialog {
+    opacity:0;
+    translate:0 8px;
+    scale:.98;
+    transition:opacity .14s ease,translate .14s ease,scale .14s ease,overlay .14s allow-discrete,display .14s allow-discrete;
+}
+
+html[data-motion=on] dialog[open] {
+    opacity:1;
+    translate:0 0;
+    scale:1;
+    transition:opacity .18s ease,translate .44s var(--spring),scale .44s var(--spring),overlay .14s allow-discrete,display .14s allow-discrete;
+}
+
+html[data-motion=on] dialog::backdrop {
+    opacity:0;
+    transition:opacity .2s ease,overlay .2s allow-discrete,display .2s allow-discrete;
+}
+
+html[data-motion=on] dialog[open]::backdrop {
+    opacity:1;
+}
+
+html[data-motion=on] [popover] {
+    opacity:0;
+    scale:.95;
+    transition:opacity .12s ease,scale .12s ease,overlay .12s allow-discrete,display .12s allow-discrete;
+}
+
+html[data-motion=on] [popover]:popover-open {
+    opacity:1;
+    scale:1;
+    transition:opacity .14s ease,scale .34s var(--spring),overlay .12s allow-discrete,display .12s allow-discrete;
+}
+
+/* On its way out it no longer takes clicks. */
+dialog:not([open]),[popover]:not(:popover-open) {
+    pointer-events:none;
+}
+
+@starting-style {
+    html[data-motion=on] dialog[open] {
+        opacity:0;
+        translate:0 20px;
+        scale:.97;
+    }
+    html[data-motion=on] dialog[open]::backdrop {
+        opacity:0;
+    }
+    html[data-motion=on] [popover]:popover-open {
+        opacity:0;
+        scale:.92;
+    }
+}
+
+.contextMenu {
+    transform-origin:0 0;
+}
+
+#readerMenu {
+    transform-origin:100% 0;
+}
+
+:root[data-tool-dock=right] :is(#toolsMenu,#inkPalette) {
+    transform-origin:100% 50%;
+}
+
+:root[data-tool-dock=left] :is(#toolsMenu,#inkPalette) {
+    transform-origin:0 50%;
+}
+
+:root:is([data-tool-dock=bottom],[data-tool-dock=float]) :is(#toolsMenu,#inkPalette) {
+    transform-origin:50% 100%;
+}
+
+#epubNoteBubble {
+    transform-origin:var(--arrow-x,50%) 0;
+}
+
+#epubNoteBubble[data-side=above] {
+    transform-origin:var(--arrow-x,50%) 100%;
+}
+
+@keyframes paneIn {
+    from {
+        opacity:0;
+        translate:0 10px;
+    }
+}
+
+html[data-motion=on] .prefSection:not([hidden]) {
+    animation:paneIn .3s var(--ease);
+}
+
+@keyframes pop {
+    from {
+        opacity:0;
+        scale:.9;
+    }
+}
+
+html[data-motion=on] #selectionBar:not([hidden]) {
+    animation:pop .3s var(--spring);
+}
+
+html[data-motion=on] #clockNotice:not([hidden]) {
+    animation:paneIn .34s var(--spring);
+}
+
+/* ---- the shelf ---- */
+@keyframes write {
+    from {
+        clip-path:inset(-6px 100% -6px -4px);
+    }
+    to {
+        clip-path:inset(-6px -4px -6px -4px);
+    }
+}
+
+html[data-motion=on] .inkStroke {
+    animation:write .7s cubic-bezier(.5,.05,.2,1) .16s backwards;
+}
+
+@keyframes fill {
+    from {
+        scale:0 1;
+    }
+}
+
+html[data-motion=on] .featureTrack>span {
+    transform-origin:0 50%;
+    animation:fill .8s var(--ease) .3s backwards;
+}
+
+/* ---- the reader ---- */
+@keyframes fromLeft {
+    from {
+        opacity:0;
+        translate:-26px 0;
+    }
+}
+
+@keyframes fromRight {
+    from {
+        opacity:0;
+        translate:26px 0;
+    }
+}
+
+@keyframes fromBelow {
+    from {
+        opacity:0;
+        translate:0 26px;
+    }
+}
+
+html[data-motion=on] aside {
+    animation:fromLeft .4s var(--ease);
+}
+
+html[data-motion=on]:not([data-tool-dock=left]) #tools {
+    animation:fromRight .4s var(--ease);
+}
+
+html[data-motion=on][data-tool-dock=left] #tools {
+    animation:fromLeft .4s var(--ease);
+}
+
+html[data-motion=on]:is([data-tool-dock=bottom],[data-tool-dock=float]) #tools {
+    animation-name:fromBelow;
+}
+
+/* The bookmark ribbon drops in. */
+@keyframes ribbon {
+    from {
+        translate:0 -9px;
+        scale:1 .4;
+    }
+}
+
+html[data-motion=on] #bookmark.on svg {
+    transform-origin:50% 0;
+    animation:ribbon .46s var(--spring);
+}
+
+/* A cover travelling between the shelf and the reader (flyCover in motion.js). */
+.flyingCover {
+    position:fixed;
+    z-index:20;
+    margin:0;
+    pointer-events:none;
+}
+
+.flyingCover img {
+    display:block;
+    width:100%;
+    height:100%;
+    transform-origin:0 0;
+    border-radius:2px;
+    filter:var(--book);
+}
+
+/* Changing colours fades the whole window over (crossfade in motion.js). */
+::view-transition-old(root),::view-transition-new(root) {
+    animation-duration:.28s;
+}
+
+html[data-motion=off] *,html[data-motion=off] *::before,html[data-motion=off] *::after,html[data-motion=off] ::backdrop {
+    transition:none!important;
+    animation:none!important;
+    scroll-behavior:auto!important;
+}

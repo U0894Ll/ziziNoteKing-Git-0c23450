@@ -34,7 +34,7 @@
     color:var(--sub);
 }
 
-.folderBtn,.pdfBtn {
+.pdfBtn {
     border:1px solid var(--line);
     background:var(--surface);
     color:var(--deep);
@@ -44,7 +44,7 @@
     font-weight:550;
 }
 
-.folderBtn svg,.pdfBtn svg {
+.pdfBtn svg {
     width:17px;
     height:17px;
 }
@@ -52,25 +52,6 @@
 .pdfBtn {
     padding:6px 12px;
     font-size:12px;
-}
-
-#featured {
-    display:flex;
-    position:relative;
-    isolation:isolate;
-    min-height:215px;
-    margin:25px 0 30px;
-    background:linear-gradient(110deg,var(--tint),color-mix(in srgb,var(--tint) 74%,var(--surface)));
-    border-radius:25px;
-    overflow:hidden;
-}
-
-.featureBody {
-    position:relative;
-    z-index:1;
-    width:65%;
-    align-self:center;
-    padding:24px clamp(22px,4vw,44px);
 }
 
 .featureLabel {
@@ -101,46 +82,6 @@
     font-size:13px;
     color:var(--sub);
     margin:0 0 16px;
-}
-
-.featureBody .primary {
-    padding:8px 17px;
-}
-
-.featureBody .primary svg {
-    width:16px;
-}
-
-.featureArt {
-    position:absolute;
-    inset:0 0 0 57%;
-    overflow:hidden;
-    display:grid;
-    place-items:center;
-    background:linear-gradient(125deg,transparent,var(--cover));
-    pointer-events:none;
-}
-
-.orbits {
-    position:absolute;
-    width:150%;
-    aspect-ratio:1.6;
-    border-radius:50%;
-    border:1px solid #ffffff78;
-    transform:rotate(-28deg);
-    box-shadow:0 0 0 18px #ffffff16,0 0 0 19px #ffffff68,0 0 0 42px #ffffff12,0 0 0 43px #ffffff68;
-}
-
-.featureArt img {
-    position:relative;
-    width:auto;
-    height:178px;
-    max-width:72%;
-    object-fit:contain;
-    transform:rotate(7deg);
-    box-shadow:3px 5px 0 #fcf8ff88,6px 7px 0 #9583a9aa,12px 16px 22px #4b3c5d45;
-    border-radius:2px 4px 4px 2px;
-    background:white;
 }
 
 .collectionBar {
@@ -225,10 +166,6 @@
     border-radius:11px;
     overflow:hidden;
     transition:background .18s;
-}
-
-.bookTile:hover .bookJacket {
-    background:var(--tint);
 }
 
 .bookJacket img {
@@ -382,26 +319,6 @@
 }
 
 @media(max-width:640px) {
-    .shelfwrap {
-        padding:22px 15px 40px;
-    }
-    .shelfheading {
-        gap:6px;
-    }
-    .folderBtn {
-        padding:8px 10px;
-    }
-    .featureBody {
-        padding:17px;
-        width:65%;
-    }
-    #featured {
-        min-height:175px;
-        margin:18px 0 20px;
-    }
-    .featureArt img {
-        height:120px;
-    }
     .collectionBar {
         gap:8px;
         flex-wrap:wrap;
@@ -412,16 +329,6 @@
     .bookSearch {
         max-width:100%;
         flex:1 1 135px;
-    }
-    #shelfGrid {
-        grid-template-columns:repeat(auto-fill,minmax(125px,1fr));
-        gap:17px 13px;
-    }
-    .bookJacket {
-        height:165px;
-    }
-    .pdfBtn {
-        padding:5px 8px;
     }
     .folderStatus {
         margin-top:18px;

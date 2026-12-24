@@ -143,7 +143,7 @@ async function goToSpot(page,y,margin=16){
     await jump(page);
     const surface=mountedPages.get(page);
     if(state.book!==book||!surface)return;
-    const paper=surface.node.getBoundingClientRect();
+    const paper=restingRect(surface.node);
     viewport.scrollTop+=paper.top+y*paper.height-viewport.getBoundingClientRect().top-margin;
     viewport.focus({preventScroll:true});
 }
@@ -309,7 +309,7 @@ async function jump(index,force=false,altRequest=null){
     const flow=!spread&&preferences.layout==='continuous';
     const key=book.id+':'+(flow?'flow':spread?'spread'+first:page);
     const rebuild=key!==layoutKey;
-    const previousPage=state.page;
+    const previousPage=state.page,opened=!layoutKey;
     if(rebuild){
         clearPages(!!altRequest);state.meta=null;
         let sizes=book.pageSizes;
@@ -331,10 +331,11 @@ async function jump(index,force=false,altRequest=null){
     const node=slotForPage(page);
     if(rebuild||!force||page!==previousPage){
         const top=viewport.getBoundingClientRect().top;
-        viewport.scrollTop+=node.getBoundingClientRect().top-top-parseFloat(getComputedStyle(viewport).paddingTop);
+        viewport.scrollTop+=restingRect(node).top-top-parseFloat(getComputedStyle(viewport).paddingTop);
         viewport.scrollLeft=0;
     }
     const s=mountPage(node);markActive(s);visibleWindow();
+    pagesArrive(pageFlow?[...mountedPages.values()].map(s=>s.node):slots,page-previousPage,opened);
     // Release programmatic focus as soon as the layout settles, including during slow image loads.
     requestAnimationFrame(()=>{if(token===state.version)scrollTarget=null});
     await s.ready;if(token===state.version)await storePosition();
@@ -356,6 +357,7 @@ function pagesSize(width){
     return [slots.length*(width+spreadGap)-spreadGap,width/Math.min(...slots.map(node=>Number(node.dataset.ratio)))];
 }
 function openZoomView(){
+    pagesHere();
     const css=getComputedStyle(viewport),area=viewport.getBoundingClientRect();
     const nodes=(pageFlow?[...mountedPages.values()].map(s=>s.node):slots).map(node=>({node,page:Number(node.dataset.page),box:node.getBoundingClientRect()}));
     const first=(pageFlow?.node||slots[0]).getBoundingClientRect(),[wide]=pagesSize(paperWidth);

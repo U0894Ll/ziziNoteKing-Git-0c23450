@@ -17,6 +17,7 @@ async function chooseMode(mode){
     await post('settings',{lastMode:tool});
 }
 function enterReader(book){
+    const lifted=shelfCover(book.id);
     pageCache=createPageCache();
     document.body.dataset.view='reader';$('#library').removeAttribute('aria-current');
     ++homeEpoch;clearTimeout(pollTimer);$('#home').hidden=true;$('#layout').hidden=false;$('#library').hidden=false;
@@ -39,15 +40,25 @@ function enterReader(book){
     const entry=preferences.rememberMode?lastMode:preferences.startMode;
     setMode((entry==='ink'&&!preferences.penEnabled)||(!pdf&&isShape(entry))?'read':entry);
     syncTools();
+    landCover(lifted);
 }
 function coverURL(id){return '/api/cover?id='+encodeURIComponent(id)+'&v='+encodeURIComponent(shelf?.covers?.[id]||'original')}
+// How far a book is read, in percent; null while the reader is in its notes.
+function readPercent(book){
+    if(book.ext==='.epub'&&!preferences.splitEpubNotes&&(book.page>0||book.progress>0))return Math.floor(100*(book.page+1)/book.pages);
+    return book.progress;
+}
+function greeting(hour=new Date().getHours()){
+    return hour<5?'夜深了':hour<11?'早上好':hour<13?'中午好':hour<18?'下午好':hour<23?'晚上好':'夜深了';
+}
 function drawShelf(){
     if(!shelf)return;
     const books=shelf.books;
     applyWallpaper(shelf.wallpaper);
     const groups=shelf.groups||[];
     if(format.startsWith('group:')&&!groups.some(g=>'group:'+g.id===format))format='all';
-    $('#shelfCount').textContent='共 '+books.length+' 本书';
+    $('#greeting').textContent=greeting();
+    $('#shelfCount').textContent='书架上有 '+books.length+' 本书';
     $('#folderStatus').textContent=shelf.folder?(shelf.scanning?'正在扫描书架文件夹…':shelf.status||'等待扫描')+(shelf.errors.length?' · '+shelf.errors.length+' 个文件未更新':''):'';
     $('#rescan').hidden=!shelf.folder;$('#rescan').disabled=shelf.scanning;
     const search=$('#bookSearch').value.trim().toLocaleLowerCase();
@@ -57,25 +68,24 @@ function drawShelf(){
     if(featured){
         $('#featureTitle').textContent=featured.title;showFeatureCover(featured);
         $('#featureLabel').textContent=featured.page?'继续阅读':'最近加入';
-        $('#featureMeta').textContent=featured.ext.slice(1).toUpperCase()+'　·　'+(featured.page?'上次读到第 '+(featured.page+1)+' 页':'共 '+featured.pages+' 页')
+        $('#featureMeta').textContent=featured.ext.slice(1).toUpperCase()+'　·　'+(featured.page?'读到第 '+(featured.page+1)+' 页，共 '+featured.pages+' 页':'共 '+featured.pages+' 页')
             +(featured.fontSize?'　·　字号 '+featured.fontSize:'');
+        const read=readPercent(featured)??100;
+        $('.featureTrack').hidden=!featured.page;$('#featured').style.setProperty('--read',read+'%');
         const resume=$('#resume');resume.textContent=featured.page?'继续阅读':'开始阅读';resume.insertAdjacentHTML('beforeend',icon('right'));resume.onclick=action(()=>openBook(featured.id));
     }
     drawGroups(groups);
     const selected=groups.find(g=>'group:'+g.id===format);
     const members=selected?new Set(selected.books):null;
-    const grid=$('#shelfGrid');grid.replaceChildren();
+    const grid=$('#shelfGrid'),before=tileBoxes();grid.replaceChildren();
     for(const book of books){
         if((members?!members.has(book.id):format!=='all'&&book.ext!==format)||!book.title.toLocaleLowerCase().includes(search))continue;
         const card=button('','bookTile',()=>openBook(book.id));
         const jacket=el('div','bookJacket');const image=el('img');
         image.loading='lazy';image.alt=book.title+'封面';image.onerror=()=>jacket.replaceChildren(el('span','coverAlt',book.title));image.src=coverURL(book.id);
         const meta=el('small','bookMetaRow');
-        let percent=book.progress;
-        if (book.ext==='.epub' && !preferences.splitEpubNotes && (book.page>0 || percent>0)) {
-            percent=Math.floor(100*(book.page+1)/book.pages);
-        }
-        const progress=el('span','bookProgress',percent==null?'注释中':percent+'%');
+        const percent=readPercent(book);
+        const progress=el('span','bookProgress',percent==null?'注释中':percent>=100?'读完':percent>0?percent+'%':book.page>0?'刚开始':'未读');
         let spoken='阅读进度 '+progress.textContent;
         if(book.fontSize){
             // EPUB page numbers change with the font size; show which size this progress belongs to.
@@ -84,8 +94,10 @@ function drawShelf(){
         }
         progress.setAttribute('aria-label',spoken);
         meta.append(el('span','',book.ext.slice(1).toUpperCase()+'  ·  '+book.pages+' 页'),progress);
-        jacket.append(image);card.append(jacket,el('strong','',book.title),meta);grid.append(groupableBook(card,book));
+        jacket.append(image);card.append(jacket,el('strong','',book.title),meta);
+        const tile=groupableBook(card,book);tile.style.setProperty('--read',(percent??100)+'%');grid.append(tile);
     }
+    settleTiles(before);
     $('#shelfEmpty').hidden=!!grid.childElementCount;
 }
 async function refreshHome(epoch=homeEpoch){
@@ -100,10 +112,11 @@ async function refreshHome(epoch=homeEpoch){
     }
 }
 async function library(){
+    const left=readerCover();
     resetThumbnails();clearPages();pageCache=null;clearSelection();closeDialog();++state.version;dropDraft();state.meta=null;await Promise.all([pendingMarkWrites,positionQueue]);
     $('#layout').hidden=true;$('#home').hidden=false;$('#library').hidden=false;
     document.body.dataset.view='shelf';$('#library').setAttribute('aria-current','page');
-    document.title='我的书架 · 滋滋笔记大王';const epoch=++homeEpoch;await refreshHome(epoch);
+    document.title='我的书架 · 滋滋笔记大王';const epoch=++homeEpoch;enterShelf();await refreshHome(epoch);returnCover(left);
 }
 $('#library').onclick=action(library);
 $('#bookSearch').oninput=drawShelf;
@@ -158,6 +171,8 @@ async function start(){
     if(state.linux){$('#sai span').textContent='绘图';$('#sai').title='使用系统绘图程序编辑本页'}
     state.sai=r.sai;loadPrefs(r.brushes);setTheme(r.theme);
     Object.assign(preferences,JSON.parse(r.preferences||'{}'));
+    // The look of 1.2.14 comes with its own colour once. Whatever is chosen after that stays.
+    if(preferences.look!==3){preferences.look=3;setTheme('clay');post('settings',{theme:'clay',preferences}).catch(e=>say(e.message))}
     if (preferences.lockZoom) state.zoom = preferences.lockZoom;
     applyAppearance();applyToolDock();applyToolsMenu();lastMode=r.lastMode||'read';
     await library();startClock();await request('/api/ping');setInterval(()=>request('/api/ping').catch(()=>{}),20000);

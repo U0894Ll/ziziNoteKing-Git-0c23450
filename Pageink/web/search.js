@@ -123,7 +123,7 @@ async function openHit(hit, row) {
     const spot = surface.searchCurrent;
     if (!spot) return;
     // Bring the words into view, a third of the way down, unless they are on screen already.
-    const paper = surface.node.getBoundingClientRect(), view = viewport.getBoundingClientRect();
+    const paper = restingRect(surface.node), view = viewport.getBoundingClientRect();
     const top = paper.top + spot[1] * paper.height, bottom = paper.top + spot[3] * paper.height;
     if (top < view.top + 24 || bottom > view.bottom - view.height / 4) viewport.scrollTop += top - view.top - view.height / 3;
     const left = paper.left + spot[0] * paper.width, right = paper.left + spot[2] * paper.width;

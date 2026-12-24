@@ -13,9 +13,9 @@
     padding:17px 18px;
     color:var(--ink);
     background:var(--surface);
-    border:1px solid var(--line);
-    border-radius:22px;
-    box-shadow:0 8px 30px #17131e35;
+    border:0;
+    border-radius:16px;
+    box-shadow:var(--float);
     font-size:13px;
 }
 
@@ -153,6 +153,7 @@
     width:9px;
     height:9px;
     background:var(--preset-color);
+    box-shadow:0 0 0 1px color-mix(in srgb,var(--ink) 35%,transparent);
     flex:none;
 }
 
@@ -180,10 +181,4 @@
     color:var(--deep);
     border-radius:8px;
     padding:6px;
-}
-
-@media(prefers-reduced-motion:no-preference) {
-    html[data-motion=on] #inkPalette:popover-open {
-        animation:surfaceIn 120ms var(--ease) both;
-    }
 }

@@ -30,7 +30,7 @@ internal sealed class SiteWindow : Form {
         homes = String.IsNullOrEmpty(customSite) ? new string[]{"https://github.com/"} : new string[]{"https://github.com/",customSite};
         requested = (string[])homes.Clone();
         profile=Path.Combine(data,"WebsiteProfile");
-        surface=dark?Color.FromArgb(32,33,36):Color.FromArgb(248,248,251);
+        surface=dark?Color.FromArgb(30,29,26):Color.FromArgb(250,248,243);
         ink=dark?Color.WhiteSmoke:Color.FromArgb(31,31,35);
         tone=Color.FromArgb((surface.R*3+accent.R*2)/5,(surface.G*3+accent.G*2)/5,(surface.B*3+accent.B*2)/5);
         Text="网站 · 滋滋笔记大王";BackColor=surface;ForeColor=ink;

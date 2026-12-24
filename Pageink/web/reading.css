@@ -7,8 +7,15 @@
 }
 
 .appbar #library[aria-current=page] {
-    color:var(--deep);
-    background:var(--tint);
+    color:var(--ink);
+}
+
+body[data-view=shelf] #library {
+    margin-left:-10px;
+    font-family:var(--serif);
+    font-size:17px;
+    font-weight:500;
+    font-synthesis-weight:none;
 }
 
 .readerLead,.readerActions,#readerMore {
@@ -57,12 +64,12 @@ body[data-view=reader] #bookmark {
     position:fixed;
     inset:46px 12px auto auto;
     margin:0;
-    border:1px solid var(--line);
+    border:0;
     padding:5px;
-    border-radius:14px;
+    border-radius:13px;
     background:var(--surface);
     color:var(--ink);
-    box-shadow:var(--elev);
+    box-shadow:var(--float);
     min-width:146px;
 }
 
@@ -70,8 +77,8 @@ body[data-view=reader] #bookmark {
     width:100%;
     justify-content:flex-start;
     padding:9px;
-    border-radius:9px;
-    font-size:13px;
+    border-radius:8px;
+    font-size:14px;
 }
 
 main {
@@ -122,17 +129,18 @@ main>footer {
 }
 
 :root:not([data-tool-dock=float]) #tools {
-    position:static;
+    position:relative;
+    inset:auto;
     transform:none;
     box-shadow:none;
     z-index:auto;
     max-width:100%;
     min-width:0;
     margin:0;
-    background:var(--surface);
+    background:var(--bg);
     border:0;
     border-radius:0;
-    gap:2px;
+    gap:3px;
 }
 
 :root[data-tool-dock=bottom] #tools {
@@ -149,8 +157,8 @@ main>footer {
     overflow-y:auto;
     overflow-x:hidden;
     min-height:0;
-    width:48px;
-    padding:5px 3px;
+    width:52px;
+    padding:6px 4px;
 }
 
 :root[data-tool-dock=right] #tools {
@@ -170,8 +178,8 @@ main>footer {
 
 :root:is([data-tool-dock=left],[data-tool-dock=right]) #tools button {
     flex:none;
-    width:37px;
-    height:37px;
+    width:38px;
+    height:38px;
     padding:0;
     gap:0;
 }
@@ -216,14 +224,6 @@ footer #progress {
     margin-right:3px;
 }
 
-.clockTabs {
-    display:flex;
-    gap:5px;
-    background:var(--side);
-    padding:4px;
-    border-radius:20px;
-}
-
 .clockTabs button {
     flex:1;
 }
@@ -239,7 +239,6 @@ footer #progress {
 .clockTime {
     font-size:clamp(26px,4vw,40px);
     font-variant-numeric:tabular-nums;
-    font-weight:550;
     text-align:center;
     padding:14px 0;
 }
@@ -265,8 +264,8 @@ footer #progress {
     color:var(--deep);
     border:1px solid var(--line);
     padding:8px 12px;
-    box-shadow:var(--elev);
-    border-radius:14px;
+    box-shadow:var(--float);
+    border-radius:12px;
 }
 
 dialog #clockNotice {
@@ -305,8 +304,7 @@ dialog #clockNotice {
         height:30px;
         padding:0;
         gap:0;
-        border:0;
-        background:var(--side);
+        background:none;
     }
     body[data-view=reader] #settings {
         padding:4px 6px;
@@ -553,7 +551,8 @@ dialog #clockNotice {
     top:0;
     z-index:1;
     margin:0 0 8px;
-    box-shadow:0 -12px 0 var(--side);
+    background:color-mix(in srgb,var(--ink) 5%,var(--bg));
+    box-shadow:0 -12px 0 var(--bg);
 }
 
 .searchStatus {

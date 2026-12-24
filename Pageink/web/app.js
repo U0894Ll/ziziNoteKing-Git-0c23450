@@ -2,7 +2,7 @@
 const $=s=>document.querySelector(s);
 const $$=s=>[...document.querySelectorAll(s)];
 const svgNS='http://www.w3.org/2000/svg';
-const state={book:null,page:0,meta:null,books:[],tab:'toc',mode:'read',zoom:1,history:[],future:[],version:0,theme:'iris',sai:'',showEdited:true,free:false};
+const state={book:null,page:0,meta:null,books:[],tab:'toc',mode:'read',zoom:1,history:[],future:[],version:0,theme:'clay',sai:'',showEdited:true,free:false};
 // Pen: floor is the thinnest line in percent of the size, steady the hand steadying (0-15), as in SAI 2.
 const brush={ink:{color:'#373042',size:2.2,pressure:true,floor:20,steady:3,presets:[]},highlight:{color:'#eed55f',size:14},eraser:{size:14,pressure:true}};
 let draft=null,selection=null,noticeTimer=null,activeChapter=-1;
@@ -10,7 +10,7 @@ const touches=new Map();
 function isEpubBook(book=state.book){return book?.ext==='.epub'}
 function el(tag,cls,txt){const n=document.createElement(tag);if(cls)n.className=cls;if(txt!=null)n.textContent=txt;return n}
 function svg(tag,attrs){const n=document.createElementNS(svgNS,tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,v);return n}
-function say(msg){const t=$('#toast');t.textContent=msg;t.hidden=false;clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>t.hidden=true,3700)}
+function say(msg){const t=$('#toast');t.textContent=msg;t.hidden=false;toastIn(t);clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>toastOut(t),3700)}
 async function request(url,options){const r=await fetch(url,options);const data=await r.json();if(!r.ok)throw Error(data.error||'操作失败');return data}
 function post(route,body){return request('/api/'+route,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})}
 function action(fn){return (...args)=>Promise.resolve().then(()=>fn(...args)).catch(e=>say(e.message))}
@@ -19,7 +19,7 @@ function dialog(title){const d=$('#dialog');$('#dialogTitle').textContent=title;
 function closeDialog(){if($('#dialog').open)$('#dialog').close()}
 $('#close').onclick=closeDialog;
 $('#dialog').onclick=e=>{if(e.target===$('#dialog')){const r=e.target.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)closeDialog()}};
-function setTheme(theme){state.theme=theme||'iris';document.documentElement.dataset.theme=state.theme}
+function setTheme(theme){state.theme=theme||'clay'}
 function url(route,extra=''){return '/api/'+route+'?id='+state.book.id+'&p='+state.page+extra}
 function marksOnPage(page){
     const result=[];
@@ -33,8 +33,12 @@ function marksOnPage(page){
     return result;
 }
 function thisPage(){return marksOnPage(state.page)}
-function label(m){return m.text||shapeNames[m.kind]||textMarkNames[m.kind]||({marker:'自由荧光笔',ink:'手写笔迹',bookmark:'书签',highlight:'文字高亮'})[m.kind]}
-function showSide(on){$('#sidebar').hidden=!on;$('#showSide').hidden=on;resizePaper()}
+function label(m){return (m.kind==='bookmark'&&m.text?tidyTitle(m.text):m.text)||shapeNames[m.kind]||textMarkNames[m.kind]||({marker:'自由荧光笔',ink:'手写笔迹',bookmark:'书签',highlight:'文字高亮'})[m.kind]}
+function showSide(on){
+    const nodes=[...mountedPages.values()].map(s=>s.node),left=nodes[0]?.getBoundingClientRect().left;
+    $('#sidebar').hidden=!on;$('#showSide').hidden=on;resizePaper();
+    if(nodes.length)pagesFrom(nodes,left-nodes[0].getBoundingClientRect().left);
+}
 $('#showSide').onclick=()=>showSide(true);$('#hideSide').onclick=()=>showSide(false);
 // Glyph widths per pixel of font size, measured once on a canvas in the text layer's font
 // (.textLayer in app.css). Reading them from the page instead forces a layout of every glyph.
@@ -103,6 +107,13 @@ $$('[data-mode]').forEach(b=>b.onclick=action(event=>{
 function displayedBodyPages(book){
     return (preferences.splitEpubNotes && book.bodyPages) || book.pages;
 }
+// PDFs merged from Word files name their chapters by the path of each file, often between invisible direction marks;
+// only the file's own name says something.
+function tidyTitle(title){
+    title=title.replace(/[\u200e\u200f\u202a-\u202e]/g,'').trim();
+    const name=/^(?:[A-Za-z]:\\|\\\\).*\\([^\\]+)$/.exec(title)?.[1];
+    return name?.replace(/\s*\.[A-Za-z]{2,5}\s*$/,'')||title;
+}
 // The contents entry a page belongs to: the one that starts nearest before it. Some books list chapters out
 // of page order, so the place in the list says nothing. When several entries start on that page, the one
 // clicked last counts, or else the last of the first ones standing together.
@@ -119,7 +130,7 @@ function chapterAt(page,toc=state.book.toc){
 function updateStatus(){
     const book=state.book;if(!book)return;
     activeChapter=chapterAt(state.page);
-    $('#chapterName').textContent=activeChapter>=0?book.toc[activeChapter][1]:book.title;
+    $('#chapterName').textContent=activeChapter>=0?tidyTitle(book.toc[activeChapter][1]):book.title;
     const body = displayedBodyPages(book);
     const inNotes = state.page >= body;
     const section = body === book.pages ? '' : inNotes ? ' 注释' : ' 正文';
@@ -132,6 +143,7 @@ function updateStatus(){
     $('#total').title = location;
     $('#progress').max = book.pages;
     $('#progress').value = absolute;
+    fillProgress();
     $('#progress').setAttribute('aria-valuetext', location);
     $('#progress').title = location;
     $('#prev').disabled=turnTarget(-1)<0;$('#next').disabled=turnTarget(1)>=book.pages;
@@ -146,22 +158,25 @@ function listRow(text, num, onClick, selected = false, iconName = null) {
 }
 let displayedToc = null, highlightedChapter = null;
 function renderContents(holder, toc) {
+    let rebuilt = false;
     if (displayedToc !== toc) {
         const rows = document.createDocumentFragment();
         for (const entry of toc) {
             const [level, title, page] = entry;
-            const row = listRow(title, page, async () => {
+            const row = listRow(tidyTitle(title), page, async () => {
                 clickedChapter = entry;
                 await jump(page - 1);
                 updateStatus();
             });
-            row.style.paddingLeft = (12 + Math.min(3, level - 1) * 12) + 'px';
+            row.title = title;
+            row.style.paddingLeft = (10 + Math.min(3, level - 1) * 12) + 'px';
             rows.append(row);
         }
         if (!toc.length) rows.append(el('p', 'empty', '这本书没有内置目录。可以用书签标记常读的页面。'));
         holder.replaceChildren(rows);
         displayedToc = toc;
         highlightedChapter = null;
+        rebuilt = true;
     }
     const selected = holder.children[activeChapter] ?? null;
     if (selected !== highlightedChapter) {
@@ -169,6 +184,15 @@ function renderContents(holder, toc) {
         selected?.classList.add('active');
         highlightedChapter = selected;
     }
+    // A list just put up starts at the chapter being read.
+    if (rebuilt) centreChapter();
+}
+// Bring the chapter being read to the middle of the list.
+function centreChapter() {
+    const holder = $('#sideList'), row = highlightedChapter;
+    if (!row) { holder.scrollTop = 0; return; }
+    const list = holder.getBoundingClientRect(), place = row.getBoundingClientRect();
+    holder.scrollTop += place.top - list.top - (list.height - place.height) / 2;
 }
 function renderList() {
     if (!state.book) return;
@@ -196,12 +220,7 @@ function renderList() {
 }
 $$('[data-tab]').forEach(b=>b.onclick=()=>{state.tab=b.dataset.tab;updateStatus()});
 // Double-click 目录: bring the chapter being read back to the middle of the list.
-$('[data-tab=toc]').ondblclick=()=>{
-    const holder=$('#sideList'),row=highlightedChapter;
-    if(!row){holder.scrollTop=0;return}
-    const list=holder.getBoundingClientRect(),place=row.getBoundingClientRect();
-    holder.scrollTop+=place.top-list.top-(list.height-place.height)/2;
-};
+$('[data-tab=toc]').ondblclick=centreChapter;
 async function openBook(id) {
     // Let pending annotation and position writes for the previous book land first.
     await pendingMarkWrites;
@@ -373,6 +392,12 @@ $('#pageNo').onchange = action(e => {
     if (!Number.isInteger(n) || n < 1) { updateStatus(); return; }
     return jump(offset + n - 1);
 });
+// The slider is inked in up to its thumb, also while it is dragged.
+function fillProgress() {
+    const { value, max } = $('#progress');
+    $('#progress').style.setProperty('--fill', (max > 1 ? 100 * (value - 1) / (max - 1) : 0) + '%');
+}
+$('#progress').oninput = fillProgress;
 $('#progress').onchange = action(e => jump(Number(e.target.value) - 1));
 $('#pageNo').addEventListener('keydown', e => {
     if (e.key === 'Enter') { e.preventDefault(); viewport.focus({ preventScroll: true }); }

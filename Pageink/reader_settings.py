@@ -60,7 +60,7 @@ def save_settings(database, payload):
         changes["lastMode"] = payload["lastMode"]
     if "brushes" in payload:
         changes["brushes"] = json.dumps(payload["brushes"])
-    if payload.get("theme") in ("iris", "sage", "rose"):
+    if payload.get("theme") in ("clay", "iris", "sage", "rose"):
         changes["theme"] = payload["theme"]
     with closing(database()) as connection, connection:
         connection.executemany("INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)", changes.items())

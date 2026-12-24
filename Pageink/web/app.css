@@ -1,44 +1,32 @@
+/* Colours until material.js has read the settings: paper as the system wants it, light or dark. */
 :root {
-    --bg:#f5f2f9;
-    --surface:#fcfaff;
-    --side:#f2eef7;
-    --line:#ddd8e4;
-    --ink:#24212a;
-    --sub:#68636f;
-    --accent:#69558b;
+    --bg:#faf8f3;
+    --surface:#fffefb;
+    --side:#f1eee5;
+    --line:#e0dbce;
+    --ink:#201e1a;
+    --sub:#6a655a;
+    --accent:#b4532f;
     --on:#fff;
-    --tint:#e7dcf8;
-    --deep:#493963;
-    --canvas:#ebe8ef;
-    --cover:#b9a4d7;
+    --tint:#fbe5dc;
+    --deep:#7c351b;
+    --canvas:#ebe7dd;
+    --cover:#e0a48e;
     --mark:#eed55f;
-    font-family:Inter,"Microsoft YaHei UI","Microsoft YaHei",sans-serif;
     color:var(--ink);
     background:var(--bg);
 }
 
-:root[data-theme=sage] {
-    --bg:#f1f5f0;
-    --surface:#fafdf8;
-    --side:#ebf1e9;
-    --line:#d2dbd0;
-    --accent:#4d7058;
-    --tint:#d6ead8;
-    --deep:#2f5039;
-    --canvas:#e5ebe4;
-    --cover:#a0bda7;
-}
-
-:root[data-theme=rose] {
-    --bg:#f9f2f1;
-    --surface:#fffafa;
-    --side:#f6ecec;
-    --line:#e3d5d6;
-    --accent:#885a66;
-    --tint:#f6dce2;
-    --deep:#633e48;
-    --canvas:#efe7e7;
-    --cover:#d7a8b3;
+@media(prefers-color-scheme:dark) {
+    :root {
+        --bg:#1e1d1a;
+        --surface:#282622;
+        --side:#33302b;
+        --line:#3e3b35;
+        --ink:#f2efe6;
+        --sub:#b3ada0;
+        --canvas:#161513;
+    }
 }
 
 * {
@@ -114,31 +102,7 @@ button, input {
     border-bottom:1px solid var(--line);
 }
 
-.brand {
-    display:flex;
-    gap:10px;
-    align-items:center;
-    font-weight:750;
-    font-size:23px;
-    letter-spacing:.08em;
-}
-
-.brandmark {
-    width:36px;
-    height:36px;
-    border-radius:12px;
-    background:var(--accent);
-    color:white;
-    align-items:center;
-    justify-content:center;
-}
-
-.brandmark svg {
-    width:23px;
-    height:23px;
-}
-
-.barline,.sep {
+.sep {
     background:var(--line);
     width:1px;
     height:20px;
@@ -346,16 +310,6 @@ main {
     background:var(--canvas);
 }
 
-.worktop {
-    min-height:48px;
-    display:flex;
-    align-items:center;
-    gap:10px;
-    padding:0 20px;
-    background:var(--bg);
-    border-bottom:1px solid var(--line);
-}
-
 .chapter {
     display:flex;
     align-items:center;
@@ -447,7 +401,7 @@ main {
     width:100%;
     height:100%;
     pointer-events:none;
-    color:#9673c9;
+    color:var(--accent);
     opacity:.40;
     user-select:none;
 }
@@ -730,14 +684,8 @@ label {
         height:58px;
         gap:4px;
     }
-    .brand {
-        font-size:20px;
-    }
     .quiet,.primary {
         padding:9px 12px;
-    }
-    .worktop {
-        padding:0 10px;
     }
     #viewport {
         padding:16px 6px 100px;
@@ -759,9 +707,6 @@ label {
     }
     .external span {
         display:inline;
-    }
-    .barline {
-        margin:0 2px;
     }
 }
 
@@ -828,12 +773,6 @@ label {
     .appbar .quiet,.appbar .primary {
         font-size:13px;
         padding:8px;
-    }
-    .appbar .barline {
-        display:none;
-    }
-    .appbar .brand {
-        gap:5px;
     }
     .appbar .fill {
         min-width:0;
